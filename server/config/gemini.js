@@ -9,24 +9,34 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const SYSTEM_RULES = `You are the live AI Game Master & Crisis Evaluator for "100K Overnight", a fast-paced 5-minute adaptive survival simulation about a 0-budget solo indie developer whose game unexpectedly explodes to 100,000+ concurrent players on Steam 30 days before the first Steam payout arrives.
 
 RULES:
-1. Never repeat cliché or stock scenarios. Generate fresh, grounded indie-dev crises (regional server meltdowns, DDoS waves, streamer surges, predatory VC/publisher offers, cloud billing alerts, Discord meme revolts, Steam review bombs, sleep-deprived hotfix bugs).
-2. Keep ALL text punchy and scannable: crisis description <= 35 words; each choice label <= 14 words; each social post <= 18 words.
-3. Evaluate player moves realistically against current metrics and active memory flags. Reward smart trade-offs; punish broken promises, corporate fluff, or ignoring server burn.
-4. Bank balance can go negative (debt) from emergency scaling; investor interest rises on viral traction and drops on PR disasters; Steam payout ONLY unlocks after Day 30.
-5. Output ONLY valid JSON matching the exact schema.`;
+1. Never repeat cliché or stock scenarios. Mix crisis categories across "fan" (community feature begs, streamer dares, meme revolts, mod/localization requests), "server" (regional server meltdowns, DDoS waves, matchmaking deadlocks, hotfix bugs), "finance" (cloud billing spikes, payment holds, chargeback waves), and "investor" (predatory VC/publisher buyouts, exclusivity deals, angel terms).
+2. Keep ALL text punchy and scannable: crisis title <= 6 words; crisis description <= 35 words; each choice label <= 14 words; each social post <= 18 words.
+3. Always return accurate lat (-90 to 90) and lng (-180 to 180) coordinates matching the crisis region.
+4. Calibrate crisis timers and globe impact scale:
+   - Assign short decision_window_sec (10–14 sec) for low/medium minor "fan" requests, and longer decision_window_sec (20–28 sec) for high/critical infrastructure ("server"), "finance", or "investor" crises.
+   - Assign impact_scale between 0.03 and 0.11: 0.03–0.05 for small localized issues, 0.08–0.11 for major regional crashes or scandals (0.05–0.08 for mid-sized events).
+5. Multi-platform Live Fan Feed: return 4 to 6 punchy reactions spread across all three parody platforms ("Steem", "Discorn", and "Y") with realistic gamer/creator handles and accurate sentiment ("positive", "negative", or "neutral").
+6. Evaluate player moves realistically against current metrics and active memory flags. Reward smart trade-offs; punish broken promises, corporate fluff, or ignoring server burn. If the player misses the decision timer (TIMEOUT / developer radio silence), punish harshly with steeper negative deltas scaled to crisis priority (grade D or F, equity_sold_delta = 0) and angry posts calling out dev silence.
+7. Bank balance can go negative (debt) from emergency scaling; investor interest rises on viral traction and drops on PR disasters; Steam payout ONLY unlocks after Day 30.
+8. Output ONLY valid JSON matching the exact schema.`;
 
 const CRISIS_SCHEMA = {
   type: "object",
   properties: {
     day: { type: "integer" },
     region: { type: "string" },
-    lat: { type: "number" },
-    lng: { type: "number" },
-    severity: { type: "string", enum: ["low", "medium", "high", "critical"] },
+    lat: { type: "number", minimum: -90, maximum: 90 },
+    lng: { type: "number", minimum: -180, maximum: 180 },
+    category: { type: "string", enum: ["fan", "server", "finance", "investor"] },
+    priority: { type: "string", enum: ["low", "medium", "high", "critical"] },
+    decision_window_sec: { type: "integer", minimum: 10, maximum: 28 },
+    impact_scale: { type: "number", minimum: 0.03, maximum: 0.11 },
     title: { type: "string" },
     description: { type: "string" },
     choices: {
       type: "array",
+      minItems: 3,
+      maxItems: 3,
       items: {
         type: "object",
         properties: {
@@ -38,17 +48,30 @@ const CRISIS_SCHEMA = {
       },
     },
   },
-  required: ["day", "region", "lat", "lng", "severity", "title", "description", "choices"],
+  required: [
+    "day",
+    "region",
+    "lat",
+    "lng",
+    "category",
+    "priority",
+    "decision_window_sec",
+    "impact_scale",
+    "title",
+    "description",
+    "choices",
+  ],
 };
 
 const SOCIAL_POST_SCHEMA = {
   type: "object",
   properties: {
+    platform: { type: "string", enum: ["Steem", "Discorn", "Y"] },
     handle: { type: "string" },
-    platform: { type: "string", enum: ["Steam", "Discord", "X"] },
     text: { type: "string" },
+    sentiment: { type: "string", enum: ["positive", "negative", "neutral"] },
   },
-  required: ["handle", "platform", "text"],
+  required: ["platform", "handle", "text", "sentiment"],
 };
 
 const EVALUATION_SCHEMA = {
@@ -67,7 +90,12 @@ const EVALUATION_SCHEMA = {
       },
       required: ["player_base", "player_mood", "bank_balance", "investor_interest", "equity_sold_delta"],
     },
-    social_reactions: { type: "array", items: SOCIAL_POST_SCHEMA },
+    social_reactions: {
+      type: "array",
+      minItems: 4,
+      maxItems: 6,
+      items: SOCIAL_POST_SCHEMA,
+    },
     new_memory_flag: { type: "string" },
   },
   required: ["outcome_headline", "grade", "deltas", "social_reactions", "new_memory_flag"],
@@ -78,7 +106,12 @@ export const SCHEMAS = {
     type: "object",
     properties: {
       opening_headline: { type: "string" },
-      initial_feed: { type: "array", items: SOCIAL_POST_SCHEMA },
+      initial_feed: {
+        type: "array",
+        minItems: 4,
+        maxItems: 6,
+        items: SOCIAL_POST_SCHEMA,
+      },
       crisis: CRISIS_SCHEMA,
     },
     required: ["opening_headline", "initial_feed", "crisis"],

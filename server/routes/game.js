@@ -5,6 +5,9 @@ import {
   computeFinalEarnings,
   createInitialState,
   getNextCrisisDay,
+  normalizeCrisis,
+  normalizeSocialReactions,
+  toGlobePing,
   TOTAL_DAYS,
 } from "../engine/stateMath.js";
 
@@ -24,29 +27,23 @@ Task:
 Generate a fresh, high-tension Day 1 opening crisis as servers begin buckling under 100K+ unexpected players.
 Include:
 - opening_headline (<= 10 words)
-- initial_feed: 2 short fan posts reacting to the overnight viral explosion
-- crisis: Day 1 regional crisis with realistic lat/lng, severity, title (<= 6 words), description (<= 35 words), and 3 distinct choices (A, B, C) mixing SERVER, PR, FINANCE, or INVESTOR angles.`;
+- initial_feed: 4 to 6 punchy fan posts spread across "Steem", "Discorn", and "Y" (with handle, text, and sentiment) reacting to the overnight viral explosion
+- crisis: Day 1 regional crisis with accurate lat/lng coordinates, category ("fan" | "server" | "finance" | "investor"), priority ("low" | "medium" | "high" | "critical"), decision_window_sec (10–14 sec for low/medium minor fan requests; 20–28 sec for high/critical infrastructure, finance, or investor crises), impact_scale (0.03–0.05 for small localized issues; 0.08–0.11 for major regional crashes/scandals), title (<= 6 words), description (<= 35 words), and 3 distinct choices (A, B, C) mixing SERVER, PR, FINANCE, or INVESTOR angles.`;
 
     const { data, meta } = await callGeminiJSON(prompt, SCHEMAS.START);
+    const crisis = normalizeCrisis(data.crisis, 1);
+    const initialFeed = normalizeSocialReactions(data.initial_feed);
 
     const initialState = {
       ...state,
-      activePings: [
-        {
-          id: "ping-d1",
-          region: data.crisis.region,
-          lat: data.crisis.lat,
-          lng: data.crisis.lng,
-          severity: data.crisis.severity,
-        },
-      ],
+      activePings: [toGlobePing(crisis)],
     };
 
     res.json({
       state: initialState,
       openingHeadline: data.opening_headline,
-      initialFeed: data.initial_feed,
-      crisis: { ...data.crisis, day: 1 },
+      initialFeed,
+      crisis,
       meta,
     });
   } catch (err) {
@@ -57,17 +54,36 @@ Include:
 
 router.post("/turn", async (req, res) => {
   try {
-    const { state, crisis, choiceId, choiceLabel, customReply } = req.body || {};
+    const { state, crisis, choiceId, choiceLabel, customReply, missed } = req.body || {};
     if (!state || !crisis) {
       return res.status(400).json({ error: "Missing state or crisis payload" });
     }
 
-    const playerAction = customReply?.trim()
-      ? `Custom dev response: "${customReply.trim().slice(0, 140)}"`
-      : `Choice ${choiceId}: "${choiceLabel}"`;
+    const isMissed = missed === true || String(choiceId || "").toUpperCase() === "TIMEOUT";
+    const resolutionOutcome = isMissed ? "missed" : "resolved";
+    const crisisCategory = crisis.category || "server";
+    const crisisPriority = crisis.priority || crisis.severity || "medium";
+
+    const playerAction = isMissed
+      ? `TIMEOUT / DEVELOPER RADIO SILENCE — Developer failed to respond before the ${crisis.decision_window_sec ?? "decision"}s timer expired.`
+      : customReply?.trim()
+        ? `Custom dev response: "${customReply.trim().slice(0, 140)}"`
+        : `Choice ${choiceId}: "${choiceLabel || ""}"`;
+
+    const actionLogSummary = isMissed
+      ? `TIMEOUT (${crisisPriority.toUpperCase()} radio silence)`
+      : playerAction.slice(0, 60);
 
     const nextDay = getNextCrisisDay(state.beatIndex);
     const hasNextCrisis = nextDay !== null;
+
+    const evalInstruction = isMissed
+      ? `1. Evaluate developer radio silence / failing to respond before the timer expired on this "${crisisPriority}" priority "${crisisCategory}" crisis. Assign grade "D" or "F", apply steeper negative deltas to player_base, player_mood, and/or bank_balance scaled to the "${crisisPriority}" priority (and negative investor_interest for high/critical misses; equity_sold_delta MUST be 0), generate 4 to 6 angry/frustrated social_reactions spread across "Steem", "Discorn", and "Y" calling out the ignored issue and dev silence, and set a concise snake_case new_memory_flag recording the ignored crisis.`
+      : `1. Evaluate the player's move realistically. Output deltas (equity_sold_delta should be 0 unless the player accepted an investor/funding deal), 4 to 6 punchy social_reactions spread across "Steem", "Discorn", and "Y" directly referencing their move (with accurate sentiment), and a concise snake_case new_memory_flag (or "" if none).`;
+
+    const nextCrisisInstruction = hasNextCrisis
+      ? `2. Generate a fresh, distinct crisis for Day ${nextDay} in a different region/category ("fan" | "server" | "finance" | "investor") with accurate lat/lng coordinates, priority ("low" | "medium" | "high" | "critical"), decision_window_sec (10–14 sec for low/medium minor fan requests; 20–28 sec for high/critical server, finance, or investor crises), impact_scale (0.03–0.05 for small localized issues; 0.08–0.11 for major regional crashes/scandals), and 3 tactical choices (A, B, C).`
+      : "2. Do NOT generate a next crisis—this was the final decision before Day 30.";
 
     const prompt = `Mode: TURN_STEP
 Current State:
@@ -78,33 +94,47 @@ Current State:
 - Investor Interest: ${state.investorInterest} / 100 (Equity sold so far: ${state.equitySold}%)
 - Active Memory Flags: ${JSON.stringify(state.memoryFlags)}
 
-Active Crisis (Day ${state.day} - ${crisis.region}):
+Active Crisis (Day ${state.day} - ${crisis.region} | Category: ${crisisCategory} | Priority: ${crisisPriority}):
 ${crisis.title} — ${crisis.description}
 
 Player's Move:
 ${playerAction}
 
 Task:
-1. Evaluate the player's move realistically. Output deltas (equity_sold_delta should be 0 unless the player accepted an investor/funding deal), 2-3 punchy fan reactions directly referencing their move, and a concise snake_case new_memory_flag (or "" if none).
-${hasNextCrisis ? `2. Generate a fresh, distinct crisis for Day ${nextDay} in a different region/angle with 3 tactical choices (A, B, C).` : "2. Do NOT generate a next crisis—this was the final decision before Day 30."}`;
+${evalInstruction}
+${nextCrisisInstruction}`;
 
     const schema = hasNextCrisis ? SCHEMAS.TURN_WITH_NEXT : SCHEMAS.TURN_FINAL;
     const { data, meta } = await callGeminiJSON(prompt, schema);
 
-    const nextCrisis = hasNextCrisis && data.next_crisis ? { ...data.next_crisis, day: nextDay } : null;
+    const nextCrisis = hasNextCrisis && data.next_crisis ? normalizeCrisis(data.next_crisis, nextDay) : null;
+    const normalizedEvaluation = {
+      ...data.evaluation,
+      grade:
+        isMissed && !["D", "F"].includes(data.evaluation?.grade)
+          ? crisisPriority === "high" || crisisPriority === "critical"
+            ? "F"
+            : "D"
+          : data.evaluation?.grade,
+      social_reactions: normalizeSocialReactions(data.evaluation?.social_reactions),
+    };
+
     const { nextState, appliedDeltas, isRunComplete, collapseReason } = applyTurnOutcome(
       state,
-      data.evaluation,
-      playerAction.slice(0, 60),
-      nextCrisis
+      normalizedEvaluation,
+      actionLogSummary,
+      nextCrisis,
+      { isMissed, crisisPriority }
     );
 
     res.json({
       state: nextState,
       evaluation: {
-        ...data.evaluation,
+        ...normalizedEvaluation,
         appliedDeltas,
+        resolution_outcome: resolutionOutcome,
       },
+      resolution_outcome: resolutionOutcome,
       nextCrisis: isRunComplete ? null : nextCrisis,
       isRunComplete,
       collapseReason,

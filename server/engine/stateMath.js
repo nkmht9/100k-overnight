@@ -1,7 +1,107 @@
 export const CRISIS_DAYS = [1, 4, 7, 11, 15, 19, 23, 26, 29];
 export const TOTAL_DAYS = 30;
 
-const clamp = (val, min, max) => Math.max(min, Math.min(max, Math.round(val)));
+const VALID_CATEGORIES = new Set(["fan", "server", "finance", "investor"]);
+const VALID_PRIORITIES = new Set(["low", "medium", "high", "critical"]);
+const VALID_PLATFORMS = ["Steem", "Discorn", "Y"];
+const PLATFORM_ALIAS = {
+  Steem: "Steem",
+  Steam: "Steem",
+  Discorn: "Discorn",
+  Discord: "Discorn",
+  Y: "Y",
+  X: "Y",
+};
+const VALID_SENTIMENTS = new Set(["positive", "negative", "neutral"]);
+
+const PRIORITY_MISS_FLOORS = {
+  low: { playerBase: -3000, playerMood: -6 },
+  medium: { playerBase: -8000, playerMood: -12 },
+  high: { playerBase: -16000, playerMood: -18 },
+  critical: { playerBase: -26000, playerMood: -25 },
+};
+
+const toFinite = (val, fallback = 0) => {
+  const n = Number(val);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const clamp = (val, min, max) => Math.max(min, Math.min(max, Math.round(toFinite(val, 0))));
+
+const clampFloat = (val, min, max, decimals = 3) => {
+  const factor = 10 ** decimals;
+  const bounded = Math.max(min, Math.min(max, toFinite(val, min)));
+  return Math.round(bounded * factor) / factor;
+};
+
+export function normalizeCrisis(raw = {}, dayOverride) {
+  const category = VALID_CATEGORIES.has(raw.category) ? raw.category : "server";
+  const rawPriority = VALID_PRIORITIES.has(raw.priority)
+    ? raw.priority
+    : VALID_PRIORITIES.has(raw.severity)
+      ? raw.severity
+      : "medium";
+
+  const isMajor = rawPriority === "high" || rawPriority === "critical" || category !== "fan";
+  const defaultWindow = isMajor ? 24 : 12;
+  const defaultScale =
+    rawPriority === "critical"
+      ? 0.1
+      : rawPriority === "high"
+        ? 0.085
+        : rawPriority === "medium"
+          ? 0.055
+          : 0.04;
+
+  const day = dayOverride ?? clamp(toFinite(raw.day, 1), 1, TOTAL_DAYS);
+  const lat = clampFloat(toFinite(raw.lat, 0), -90, 90, 4);
+  const lng = clampFloat(toFinite(raw.lng, 0), -180, 180, 4);
+  const decision_window_sec = clamp(toFinite(raw.decision_window_sec, defaultWindow), 10, 28);
+  const impact_scale = clampFloat(toFinite(raw.impact_scale, defaultScale), 0.03, 0.11, 3);
+
+  return {
+    ...raw,
+    day,
+    region: String(raw.region || "Global"),
+    lat,
+    lng,
+    category,
+    priority: rawPriority,
+    severity: rawPriority, // kept alongside priority for existing frontend compatibility
+    decision_window_sec,
+    impact_scale,
+    title: String(raw.title || "Regional Alert"),
+    description: String(raw.description || ""),
+    choices: Array.isArray(raw.choices) ? raw.choices : [],
+  };
+}
+
+export function normalizeSocialReactions(list = []) {
+  if (!Array.isArray(list)) return [];
+  return list.slice(0, 6).map((item, idx) => {
+    const mappedPlatform = PLATFORM_ALIAS[item?.platform] || VALID_PLATFORMS[idx % VALID_PLATFORMS.length];
+    const sentiment = VALID_SENTIMENTS.has(item?.sentiment) ? item.sentiment : "neutral";
+    return {
+      platform: mappedPlatform,
+      handle: String(item?.handle || `@player_${idx + 1}`).trim(),
+      text: String(item?.text || "").trim(),
+      sentiment,
+    };
+  });
+}
+
+export function toGlobePing(crisis) {
+  return {
+    id: `ping-d${crisis.day}`,
+    region: crisis.region,
+    lat: crisis.lat,
+    lng: crisis.lng,
+    category: crisis.category,
+    priority: crisis.priority,
+    severity: crisis.severity,
+    impact_scale: crisis.impact_scale,
+  };
+}
 
 export function createInitialState() {
   return {
@@ -24,17 +124,38 @@ export function getNextCrisisDay(beatIndex) {
   return beatIndex + 1 < CRISIS_DAYS.length ? CRISIS_DAYS[beatIndex + 1] : null;
 }
 
-export function applyTurnOutcome(state, evaluation, actionSummary, nextCrisis) {
+export function applyTurnOutcome(
+  state,
+  evaluation,
+  actionSummary,
+  nextCrisis,
+  { isMissed = false, crisisPriority = "medium" } = {}
+) {
   const nextBeatIndex = state.beatIndex + 1;
   const targetDay = nextBeatIndex < CRISIS_DAYS.length ? CRISIS_DAYS[nextBeatIndex] : TOTAL_DAYS;
   const elapsedDays = Math.max(1, targetDay - state.day);
 
   const d = evaluation.deltas || {};
-  const playerDelta = clamp(d.player_base ?? 0, -35000, 45000);
-  const moodDelta = clamp(d.player_mood ?? 0, -30, 30);
-  const bankDelta = clamp(d.bank_balance ?? 0, -45000, 75000);
-  const investorDelta = clamp(d.investor_interest ?? 0, -25, 25);
-  const equityDelta = clamp(d.equity_sold_delta ?? 0, 0, 25);
+  let playerDelta;
+  let moodDelta;
+  let bankDelta;
+  let investorDelta;
+  let equityDelta;
+
+  if (isMissed) {
+    const floor = PRIORITY_MISS_FLOORS[crisisPriority] || PRIORITY_MISS_FLOORS.medium;
+    playerDelta = clamp(Math.min(toFinite(d.player_base, floor.playerBase), floor.playerBase), -45000, 0);
+    moodDelta = clamp(Math.min(toFinite(d.player_mood, floor.playerMood), floor.playerMood), -35, 0);
+    bankDelta = clamp(Math.min(toFinite(d.bank_balance, 0), 0), -50000, 0);
+    investorDelta = clamp(Math.min(toFinite(d.investor_interest, 0), 0), -30, 0);
+    equityDelta = 0;
+  } else {
+    playerDelta = clamp(d.player_base ?? 0, -35000, 45000);
+    moodDelta = clamp(d.player_mood ?? 0, -30, 30);
+    bankDelta = clamp(d.bank_balance ?? 0, -45000, 75000);
+    investorDelta = clamp(d.investor_interest ?? 0, -25, 25);
+    equityDelta = clamp(d.equity_sold_delta ?? 0, 0, 25);
+  }
 
   const playerBase = Math.max(0, state.playerBase + playerDelta);
   const peakPlayerBase = Math.max(state.peakPlayerBase, playerBase);
@@ -63,18 +184,16 @@ export function applyTurnOutcome(state, evaluation, actionSummary, nextCrisis) {
     `D${state.day}: ${actionSummary} -> ${evaluation.grade} (${evaluation.outcome_headline})`,
   ].slice(-9);
 
+  const resolutionOutcome = isMissed ? "missed" : "resolved";
+  const prevPings = Array.isArray(state.activePings)
+    ? state.activePings.map((p, idx, arr) =>
+        idx === arr.length - 1 ? { ...p, resolution_outcome: resolutionOutcome } : p
+      )
+    : [];
+
   const activePings = nextCrisis
-    ? [
-        ...state.activePings.slice(-3),
-        {
-          id: `ping-d${nextCrisis.day}`,
-          region: nextCrisis.region,
-          lat: nextCrisis.lat,
-          lng: nextCrisis.lng,
-          severity: nextCrisis.severity,
-        },
-      ]
-    : state.activePings;
+    ? [...prevPings.slice(-3), toGlobePing(nextCrisis)]
+    : prevPings;
 
   let collapseReason = null;
   if (playerBase < 1500) collapseReason = "SERVER_GHOST_TOWN";
