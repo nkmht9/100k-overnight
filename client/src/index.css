@@ -14,3 +14,20 @@
 .animate-feed-slide {
   animation: feedSlideIn 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
+
+.cyber-crt-overlay {
+  background-image:
+    radial-gradient(circle at 55% 50%, transparent 52%, rgba(2, 4, 10, 0.55) 100%),
+    repeating-linear-gradient(
+      0deg,
+      rgba(0, 240, 255, 0.035) 0px,
+      rgba(0, 240, 255, 0.035) 1px,
+      transparent 1px,
+      transparent 3px
+    );
+}
+
+.cyber-glass {
+  background-color: rgba(5, 10, 18, 0.78);
+  backdrop-filter: blur(12px);
+}

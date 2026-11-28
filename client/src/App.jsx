@@ -3,9 +3,9 @@ import { Loader2, Play } from "lucide-react";
 import { startGame, submitTurn, fetchFinalReport } from "./api/gameClient.js";
 import { useGameTimers } from "./hooks/useGameTimers.js";
 import {
+  attachGlobalThockListener,
   playCountdownTick,
   playCrisisPing,
-  playKeyClick,
   playMiss,
   playResolve,
   setBgmEnabled as applyBgmEnabled,
@@ -14,6 +14,7 @@ import {
   stopMusic,
   unlockAudio,
 } from "./utils/sfx.js";
+import SpaceBackdrop from "./components/SpaceBackdrop.jsx";
 import OpsGlobe from "./components/OpsGlobe.jsx";
 import MetricsPanel from "./components/MetricsPanel.jsx";
 import DayClock from "./components/DayClock.jsx";
@@ -47,12 +48,15 @@ export default function App() {
   const gameStateRef = useRef(gameState);
   const crisisRef = useRef(crisis);
   const currentDayRef = useRef(1);
+  const globeRotationRef = useRef({ phi: 0.4, theta: 0.25 });
 
   gameStateRef.current = gameState;
   crisisRef.current = crisis;
 
   useEffect(() => {
+    const detachThock = attachGlobalThockListener();
     return () => {
+      detachThock();
       if (timeoutDelayRef.current) clearTimeout(timeoutDelayRef.current);
       if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
       stopMusic();
@@ -73,7 +77,6 @@ export default function App() {
     setSfxEnabled((prev) => {
       const next = !prev;
       applySfxEnabled(next);
-      if (next) playKeyClick();
       return next;
     });
   }, []);
@@ -256,7 +259,6 @@ export default function App() {
 
   const handleLaunch = async () => {
     unlockAudio();
-    playKeyClick();
     if (bgmEnabled) startMusic();
 
     if (timeoutDelayRef.current) {
@@ -297,31 +299,42 @@ export default function App() {
     }
   };
 
+  const showHud = Boolean(gameState && phase !== "title");
+
   return (
-    <main className="relative h-screen w-screen overflow-hidden bg-[#070D14] text-slate-100">
+    <main className="relative h-screen w-screen overflow-hidden bg-[#020409] text-slate-100">
+      <SpaceBackdrop rotationRef={globeRotationRef} />
+
       <OpsGlobe
         globeEvents={globeEvents}
         activeCrisis={phase === "playing" && !isRunEnding ? crisis : null}
         onCrisisPinClick={handleCrisisPinClick}
+        rotationRef={globeRotationRef}
+        withSidebarOffset={showHud}
       />
 
+      {/* Ultra-subtle CRT scanline + dark vignette overlay */}
+      <div aria-hidden="true" className="fixed inset-0 z-50 pointer-events-none cyber-crt-overlay" />
+
       {phase === "title" && (
-        <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#070D14]/75 backdrop-blur-sm p-6">
-          <div className="max-w-lg w-full rounded-2xl border border-cyan-400/30 bg-[#0B1520]/95 p-7 text-center space-y-5 shadow-2xl">
-            <div className="font-mono text-xs tracking-[0.25em] text-cyan-400">
+        <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#020409]/55 backdrop-blur-sm p-6">
+          <div className="max-w-lg w-full rounded-2xl border border-[#00f0ff]/40 cyber-glass p-7 text-center space-y-5 shadow-[0_0_40px_rgba(0,240,255,0.16)]">
+            <div className="font-mono text-xs font-semibold tracking-[0.28em] text-[#00f0ff]">
               LIVE GEMINI ADAPTIVE SIMULATION
             </div>
-            <h1 className="text-4xl font-extrabold tracking-tight text-white">100K OVERNIGHT</h1>
-            <p className="text-sm text-slate-300 leading-relaxed">
+            <h1 className="text-4xl font-extrabold tracking-tight text-white drop-shadow-[0_0_16px_rgba(0,240,255,0.25)]">
+              100K OVERNIGHT
+            </h1>
+            <p className="text-sm text-slate-200 leading-relaxed">
               Your $0-budget indie game just exploded past 100,000 concurrent players on Steam.
               Servers are melting, cloud bills are piling up, and Steam won&apos;t pay out for 30 days.
               Survive the 5-minute time-lapse.
             </p>
-            {error && <p className="text-xs font-mono text-rose-400">{error}</p>}
+            {error && <p className="text-xs font-mono text-[#ff2a85]">{error}</p>}
             <button
               onClick={handleLaunch}
               disabled={isBusy}
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-cyan-400 hover:bg-cyan-300 disabled:opacity-50 px-6 py-3 font-mono text-sm font-bold text-slate-950 transition cursor-pointer"
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#00f0ff] hover:bg-cyan-300 shadow-[0_0_20px_rgba(0,240,255,0.4)] disabled:opacity-50 px-6 py-3 font-mono text-sm font-bold text-slate-950 transition cursor-pointer"
             >
               {isBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
               {isBusy ? "CONNECTING TO GEMINI..." : "LAUNCH SERVER OPS"}
@@ -330,7 +343,7 @@ export default function App() {
         </div>
       )}
 
-      {gameState && phase !== "title" && (
+      {showHud && (
         <>
           <MetricsPanel
             state={gameState}

@@ -1,37 +1,41 @@
-// Zero-dependency Web Audio API engine: tactile mechanical SFX + 122 BPM D-minor synth soundtrack
+// Zero-dependency Web Audio API engine: creamy mechanical "thock" SFX + 126 BPM heavy cyberpunk BGM
 
 let audioCtx = null;
 let noiseBuffer = null;
+let warmCurve = null;
 let sfxEnabled = true;
 let bgmEnabled = true;
 
 let musicMasterGain = null;
+let musicCompressor = null;
+let musicToneFilter = null;
 let seqTimerId = null;
 let isMusicRunning = false;
 let nextNoteTime = 0;
 let currentStep = 0;
+let lastThockMs = 0;
 let lastHoverClickAt = 0;
 
-const BPM = 122;
-const STEP_SEC = 60 / BPM / 4; // 16th note
+const BPM = 126;
+const STEP_SEC = 60 / BPM / 4; // 16th note (~0.119s)
 const LOOKAHEAD_MS = 25;
 const SCHEDULE_AHEAD_SEC = 0.12;
-const BGM_VOLUME = 0.16;
+const BGM_VOLUME = 0.18;
 
-// 2-bar (32-step) driving D-minor arpeggio ("End of Line" / Tron-inspired)
-const ARP_NOTES = [
-  146.83, 220.0, 293.66, 349.23, 220.0, 293.66, 392.0, 349.23,
-  146.83, 220.0, 293.66, 349.23, 261.63, 293.66, 349.23, 440.0,
-  116.54, 174.61, 233.08, 293.66, 174.61, 233.08, 349.23, 293.66,
-  130.81, 196.0, 261.63, 329.63, 220.0, 261.63, 329.63, 392.0,
+// 2-bar (32-step) dark cyberpunk synth lead/arp in D minor (Dm -> Bb -> C -> A)
+const CYBER_ARP = [
+  146.83, 174.61, 220.0, 293.66, 261.63, 220.0, 174.61, 220.0,
+  146.83, 174.61, 220.0, 349.23, 329.63, 293.66, 220.0, 174.61,
+  116.54, 146.83, 174.61, 233.08, 220.0, 174.61, 146.83, 174.61,
+  130.81, 164.81, 196.0, 261.63, 220.0, 277.18, 329.63, 220.0,
 ];
 
-// Pulsing octave sub-bass across 32 steps
-const BASS_NOTES = [
-  73.42, 146.83, 73.42, 73.42, 73.42, 146.83, 73.42, 110.0,
-  73.42, 146.83, 73.42, 73.42, 87.31, 146.83, 82.41, 110.0,
-  58.27, 116.54, 58.27, 58.27, 58.27, 116.54, 58.27, 87.31,
-  65.41, 130.81, 65.41, 65.41, 55.0, 110.0, 65.41, 110.0,
+// Growling D-minor octave/fifth cyberpunk sub-bassline
+const CYBER_BASS = [
+  36.71, 73.42, 73.42, 36.71, 36.71, 73.42, 87.31, 73.42,
+  36.71, 73.42, 73.42, 36.71, 43.65, 87.31, 41.2, 82.41,
+  29.14, 58.27, 58.27, 29.14, 29.14, 58.27, 73.42, 58.27,
+  32.7, 65.41, 65.41, 32.7, 27.5, 55.0, 69.3, 55.0,
 ];
 
 function getContext() {
@@ -54,6 +58,18 @@ function getNoiseBuffer(ctx) {
   }
   noiseBuffer = buffer;
   return buffer;
+}
+
+function getWarmCurve() {
+  if (warmCurve) return warmCurve;
+  const samples = 256;
+  const curve = new Float32Array(samples);
+  for (let i = 0; i < samples; i++) {
+    const x = (i * 2) / samples - 1;
+    curve[i] = Math.tanh(x * 2.2);
+  }
+  warmCurve = curve;
+  return curve;
 }
 
 export function unlockAudio() {
@@ -88,70 +104,91 @@ export function getAudioState() {
 }
 
 /**
- * Crisp mechanical keyboard switch click (~22ms filtered transient + dual bandpass 2400Hz & 4800Hz)
+ * Deep, creamy mechanical "thock" click:
+ * - Sine/triangle body pitch drop 210Hz -> 68Hz over 40ms
+ * - Short low-pass filtered noise transient around 850Hz for 16ms
  */
-export function playKeyClick({ soft = false } = {}) {
+export function playThockClick({ soft = false, bypassGuard = false } = {}) {
   if (!sfxEnabled) return;
+  const nowMs = performance.now();
+  if (!bypassGuard && !soft && nowMs - lastThockMs < 55) return;
+  if (!soft) lastThockMs = nowMs;
+
   const ctx = getContext();
-  if (!ctx || ctx.state === "suspended") return;
+  if (!ctx) return;
+  if (ctx.state === "suspended") {
+    ctx.resume().catch(() => {});
+    return;
+  }
 
   const now = ctx.currentTime;
-  const vol = soft ? 0.055 : 0.14;
+  const scale = soft ? 0.45 : 1.0;
 
-  // Filtered noise transient through 2400Hz and 4800Hz high-Q bandpass filters
-  const src1 = ctx.createBufferSource();
-  src1.buffer = getNoiseBuffer(ctx);
-  const bp1 = ctx.createBiquadFilter();
-  bp1.type = "bandpass";
-  bp1.frequency.setValueAtTime(2400 + Math.random() * 180, now);
-  bp1.Q.setValueAtTime(6.5, now);
+  // 1. Warm low-mid keycap body thump (210Hz -> 68Hz over 40ms)
+  const body = ctx.createOscillator();
+  body.type = "triangle";
+  body.frequency.setValueAtTime(210 + (Math.random() * 14 - 7), now);
+  body.frequency.exponentialRampToValueAtTime(68, now + 0.04);
 
-  const g1 = ctx.createGain();
-  g1.gain.setValueAtTime(vol, now);
-  g1.gain.exponentialRampToValueAtTime(0.0008, now + 0.022);
+  const bodyLp = ctx.createBiquadFilter();
+  bodyLp.type = "lowpass";
+  bodyLp.frequency.setValueAtTime(620, now);
 
-  src1.connect(bp1);
-  bp1.connect(g1);
-  g1.connect(ctx.destination);
-  src1.start(now);
-  src1.stop(now + 0.024);
+  const bodyGain = ctx.createGain();
+  bodyGain.gain.setValueAtTime(0.001, now);
+  bodyGain.gain.linearRampToValueAtTime(0.22 * scale, now + 0.003);
+  bodyGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.044);
 
-  const src2 = ctx.createBufferSource();
-  src2.buffer = getNoiseBuffer(ctx);
-  const bp2 = ctx.createBiquadFilter();
-  bp2.type = "bandpass";
-  bp2.frequency.setValueAtTime(4800 + Math.random() * 260, now);
-  bp2.Q.setValueAtTime(8, now);
+  body.connect(bodyLp);
+  bodyLp.connect(bodyGain);
+  bodyGain.connect(ctx.destination);
+  body.start(now);
+  body.stop(now + 0.046);
 
-  const g2 = ctx.createGain();
-  g2.gain.setValueAtTime(vol * 0.7, now);
-  g2.gain.exponentialRampToValueAtTime(0.0008, now + 0.016);
+  // 2. Creamy low-pass switch transient around 850Hz (16ms)
+  const transient = ctx.createBufferSource();
+  transient.buffer = getNoiseBuffer(ctx);
 
-  src2.connect(bp2);
-  bp2.connect(g2);
-  g2.connect(ctx.destination);
-  src2.start(now);
-  src2.stop(now + 0.018);
+  const lp = ctx.createBiquadFilter();
+  lp.type = "lowpass";
+  lp.frequency.setValueAtTime(850 + (Math.random() * 90 - 45), now);
+  lp.Q.setValueAtTime(1.8, now);
 
-  // Subtle mechanical bottom-out thock
-  const thock = ctx.createOscillator();
-  thock.type = "triangle";
-  thock.frequency.setValueAtTime(210, now);
-  thock.frequency.exponentialRampToValueAtTime(82, now + 0.018);
-  const tg = ctx.createGain();
-  tg.gain.setValueAtTime(vol * 0.45, now);
-  tg.gain.exponentialRampToValueAtTime(0.0008, now + 0.02);
-  thock.connect(tg);
-  tg.connect(ctx.destination);
-  thock.start(now);
-  thock.stop(now + 0.022);
+  const transGain = ctx.createGain();
+  transGain.gain.setValueAtTime(0.15 * scale, now);
+  transGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.016);
+
+  transient.connect(lp);
+  lp.connect(transGain);
+  transGain.connect(ctx.destination);
+  transient.start(now);
+  transient.stop(now + 0.018);
+}
+
+// Keep playKeyClick routed to the creamy thock so typing & UI buttons match seamlessly
+export function playKeyClick(opts = {}) {
+  playThockClick(opts);
 }
 
 export function playHoverClick() {
   const nowMs = performance.now();
-  if (nowMs - lastHoverClickAt < 75) return;
+  if (nowMs - lastHoverClickAt < 85) return;
   lastHoverClickAt = nowMs;
-  playKeyClick({ soft: true });
+  playThockClick({ soft: true, bypassGuard: true });
+}
+
+/**
+ * Attach global pointerdown listener so every mouse click across the page triggers a crisp thock
+ */
+export function attachGlobalThockListener() {
+  if (typeof window === "undefined") return () => {};
+  const onPointerDown = (e) => {
+    if (e.button !== undefined && e.button !== 0) return;
+    unlockAudio();
+    playThockClick();
+  };
+  window.addEventListener("pointerdown", onPointerDown, { passive: true });
+  return () => window.removeEventListener("pointerdown", onPointerDown);
 }
 
 /**
@@ -177,7 +214,7 @@ export function playCrisisPing() {
 
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.001, start);
-    gain.gain.linearRampToValueAtTime(0.14, start + 0.01);
+    gain.gain.linearRampToValueAtTime(0.13, start + 0.01);
     gain.gain.exponentialRampToValueAtTime(0.001, start + 0.14);
 
     osc.connect(filter);
@@ -199,11 +236,11 @@ export function playCountdownTick() {
   const now = ctx.currentTime;
   const osc = ctx.createOscillator();
   osc.type = "sine";
-  osc.frequency.setValueAtTime(1480, now);
-  osc.frequency.exponentialRampToValueAtTime(920, now + 0.028);
+  osc.frequency.setValueAtTime(1280, now);
+  osc.frequency.exponentialRampToValueAtTime(760, now + 0.028);
 
   const gain = ctx.createGain();
-  gain.gain.setValueAtTime(0.075, now);
+  gain.gain.setValueAtTime(0.07, now);
   gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.032);
 
   osc.connect(gain);
@@ -250,137 +287,211 @@ export function playMiss() {
 
   const now = ctx.currentTime;
 
-  [116, 123].forEach((startFreq) => {
+  [114, 121].forEach((startFreq) => {
     const osc = ctx.createOscillator();
     osc.type = "sawtooth";
     osc.frequency.setValueAtTime(startFreq, now);
-    osc.frequency.exponentialRampToValueAtTime(58, now + 0.34);
+    osc.frequency.exponentialRampToValueAtTime(54, now + 0.36);
 
     const lp = ctx.createBiquadFilter();
     lp.type = "lowpass";
-    lp.frequency.setValueAtTime(720, now);
-    lp.frequency.exponentialRampToValueAtTime(160, now + 0.34);
-    lp.Q.setValueAtTime(5.5, now);
+    lp.frequency.setValueAtTime(680, now);
+    lp.frequency.exponentialRampToValueAtTime(150, now + 0.36);
+    lp.Q.setValueAtTime(5.0, now);
 
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.12, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
 
     osc.connect(lp);
     lp.connect(gain);
     gain.connect(ctx.destination);
     osc.start(now);
-    osc.stop(now + 0.38);
+    osc.stop(now + 0.4);
   });
-
-  // Short glitch static burst
-  const noise = ctx.createBufferSource();
-  noise.buffer = getNoiseBuffer(ctx);
-  const bp = ctx.createBiquadFilter();
-  bp.type = "bandpass";
-  bp.frequency.setValueAtTime(950, now);
-  bp.Q.setValueAtTime(2.5, now);
-  const ng = ctx.createGain();
-  ng.gain.setValueAtTime(0.09, now);
-  ng.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
-  noise.connect(bp);
-  bp.connect(ng);
-  ng.connect(ctx.destination);
-  noise.start(now);
-  noise.stop(now + 0.15);
 }
 
-// --- Procedural 122 BPM Synth Sequencer ---
+// --- Heavy 126 BPM Cyberpunk / Industrial Synthwave Sequencer ---
+
+function ensureMusicChain(ctx) {
+  if (musicMasterGain && musicToneFilter && musicCompressor) return;
+
+  musicToneFilter = ctx.createBiquadFilter();
+  musicToneFilter.type = "lowpass";
+  musicToneFilter.frequency.setValueAtTime(3800, ctx.currentTime);
+  musicToneFilter.Q.setValueAtTime(0.7, ctx.currentTime);
+
+  musicCompressor = ctx.createDynamicsCompressor();
+  musicCompressor.threshold.setValueAtTime(-16, ctx.currentTime);
+  musicCompressor.knee.setValueAtTime(12, ctx.currentTime);
+  musicCompressor.ratio.setValueAtTime(4.5, ctx.currentTime);
+  musicCompressor.attack.setValueAtTime(0.005, ctx.currentTime);
+  musicCompressor.release.setValueAtTime(0.14, ctx.currentTime);
+
+  musicMasterGain = ctx.createGain();
+  musicMasterGain.gain.setValueAtTime(0.0001, ctx.currentTime);
+
+  musicToneFilter.connect(musicCompressor);
+  musicCompressor.connect(musicMasterGain);
+  musicMasterGain.connect(ctx.destination);
+}
 
 function scheduleStep(ctx, step, time) {
-  if (!musicMasterGain) return;
+  if (!musicToneFilter) return;
 
-  // 1. Driving D-minor sawtooth arpeggio with slow LFO filter sweep
-  const arpFreq = ARP_NOTES[step % ARP_NOTES.length];
-  const arpOsc = ctx.createOscillator();
-  arpOsc.type = "sawtooth";
-  arpOsc.frequency.setValueAtTime(arpFreq, time);
+  const isKickStep = step % 4 === 0 || step === 30;
+  const isSnareStep = step % 8 === 4;
 
-  const lfoPhase = Math.sin(time * 0.18 * Math.PI * 2);
-  const cutoff = 620 + (lfoPhase * 0.5 + 0.5) * 1450;
-
-  const arpFilter = ctx.createBiquadFilter();
-  arpFilter.type = "lowpass";
-  arpFilter.frequency.setValueAtTime(cutoff, time);
-  arpFilter.frequency.exponentialRampToValueAtTime(Math.max(260, cutoff * 0.45), time + STEP_SEC * 0.9);
-  arpFilter.Q.setValueAtTime(4.8, time);
-
-  const arpGain = ctx.createGain();
-  arpGain.gain.setValueAtTime(0.001, time);
-  arpGain.gain.linearRampToValueAtTime(0.28, time + 0.008);
-  arpGain.gain.exponentialRampToValueAtTime(0.001, time + STEP_SEC * 0.92);
-
-  arpOsc.connect(arpFilter);
-  arpFilter.connect(arpGain);
-  arpGain.connect(musicMasterGain);
-  arpOsc.start(time);
-  arpOsc.stop(time + STEP_SEC);
-
-  // 2. Pulsing octave sub-bass
-  const bassFreq = BASS_NOTES[step % BASS_NOTES.length];
-  const bassOsc = ctx.createOscillator();
-  bassOsc.type = "sawtooth";
-  bassOsc.frequency.setValueAtTime(bassFreq, time);
-
-  const bassFilter = ctx.createBiquadFilter();
-  bassFilter.type = "lowpass";
-  bassFilter.frequency.setValueAtTime(280, time);
-  bassFilter.Q.setValueAtTime(2.2, time);
-
-  const bassGain = ctx.createGain();
-  const isAccent = step % 4 === 0 || step % 4 === 2;
-  bassGain.gain.setValueAtTime(0.001, time);
-  bassGain.gain.linearRampToValueAtTime(isAccent ? 0.36 : 0.2, time + 0.008);
-  bassGain.gain.exponentialRampToValueAtTime(0.001, time + STEP_SEC * 0.85);
-
-  bassOsc.connect(bassFilter);
-  bassFilter.connect(bassGain);
-  bassGain.connect(musicMasterGain);
-  bassOsc.start(time);
-  bassOsc.stop(time + STEP_SEC);
-
-  // 3. Punchy 4-on-the-floor kick drum (steps 0, 4, 8, 12)
-  if (step % 4 === 0) {
+  // 1. Heavy punchy sub-kick (135Hz -> 38Hz with gentle waveshaper warmth)
+  if (isKickStep) {
     const kick = ctx.createOscillator();
     kick.type = "sine";
-    kick.frequency.setValueAtTime(142, time);
-    kick.frequency.exponentialRampToValueAtTime(42, time + 0.095);
+    kick.frequency.setValueAtTime(135, time);
+    kick.frequency.exponentialRampToValueAtTime(38, time + 0.11);
+
+    const shaper = ctx.createWaveShaper();
+    shaper.curve = getWarmCurve();
 
     const kg = ctx.createGain();
-    kg.gain.setValueAtTime(0.85, time);
-    kg.gain.exponentialRampToValueAtTime(0.001, time + 0.14);
+    const vel = step === 30 ? 0.6 : 0.95;
+    kg.gain.setValueAtTime(vel, time);
+    kg.gain.exponentialRampToValueAtTime(0.001, time + 0.17);
 
-    kick.connect(kg);
-    kg.connect(musicMasterGain);
+    kick.connect(shaper);
+    shaper.connect(kg);
+    kg.connect(musicToneFilter);
     kick.start(time);
-    kick.stop(time + 0.15);
+    kick.stop(time + 0.18);
   }
 
-  // 4. Tight filtered noise hi-hats on off-beats (+ subtle ghost 16ths)
-  const isOffbeatHat = step % 4 === 2;
-  const isGhostHat = step % 8 === 7;
-  if (isOffbeatHat || isGhostHat) {
+  // 2. Crisp tight industrial snare/clap on beats 2 & 4
+  if (isSnareStep) {
+    const noise = ctx.createBufferSource();
+    noise.buffer = getNoiseBuffer(ctx);
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.frequency.setValueAtTime(1350, time);
+    bp.Q.setValueAtTime(1.1, time);
+
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.38, time);
+    ng.gain.exponentialRampToValueAtTime(0.001, time + 0.12);
+
+    noise.connect(bp);
+    bp.connect(ng);
+    ng.connect(musicToneFilter);
+    noise.start(time);
+    noise.stop(time + 0.13);
+
+    const body = ctx.createOscillator();
+    body.type = "triangle";
+    body.frequency.setValueAtTime(195, time);
+    body.frequency.exponentialRampToValueAtTime(98, time + 0.065);
+    const bg = ctx.createGain();
+    bg.gain.setValueAtTime(0.32, time);
+    bg.gain.exponentialRampToValueAtTime(0.001, time + 0.075);
+    body.connect(bg);
+    bg.connect(musicToneFilter);
+    body.start(time);
+    body.stop(time + 0.08);
+  }
+
+  // 3. Pulsing 16th-note closed hi-hats (accented on off-beats)
+  {
     const hat = ctx.createBufferSource();
     hat.buffer = getNoiseBuffer(ctx);
 
     const hp = ctx.createBiquadFilter();
     hp.type = "highpass";
-    hp.frequency.setValueAtTime(7600, time);
+    hp.frequency.setValueAtTime(6400, time);
+
+    const isOffbeat = step % 4 === 2;
+    const hatVel = isOffbeat ? 0.19 : step % 2 === 1 ? 0.075 : 0.045;
+    const hatDecay = isOffbeat ? 0.052 : 0.026;
 
     const hg = ctx.createGain();
-    hg.gain.setValueAtTime(isOffbeatHat ? 0.22 : 0.09, time);
-    hg.gain.exponentialRampToValueAtTime(0.001, time + (isOffbeatHat ? 0.055 : 0.028));
+    hg.gain.setValueAtTime(hatVel, time);
+    hg.gain.exponentialRampToValueAtTime(0.001, time + hatDecay);
 
     hat.connect(hp);
     hp.connect(hg);
-    hg.connect(musicMasterGain);
+    hg.connect(musicToneFilter);
     hat.start(time);
-    hat.stop(time + 0.065);
+    hat.stop(time + hatDecay + 0.01);
+  }
+
+  // 4. Growling detuned sawtooth/square D-minor sub-bass with sidechain-style ducking
+  {
+    const bassFreq = CYBER_BASS[step % CYBER_BASS.length];
+    const osc1 = ctx.createOscillator();
+    osc1.type = "sawtooth";
+    osc1.frequency.setValueAtTime(bassFreq, time);
+    osc1.detune.setValueAtTime(-8, time);
+
+    const osc2 = ctx.createOscillator();
+    osc2.type = "square";
+    osc2.frequency.setValueAtTime(bassFreq, time);
+    osc2.detune.setValueAtTime(8, time);
+
+    const bassLp = ctx.createBiquadFilter();
+    bassLp.type = "lowpass";
+    bassLp.frequency.setValueAtTime(isKickStep ? 210 : 390, time);
+    bassLp.Q.setValueAtTime(3.2, time);
+
+    // Sidechain pump: duck under kick, swell hard on off-steps
+    const sidechainPeak = isKickStep ? 0.11 : step % 4 === 2 ? 0.46 : 0.36;
+    const bg = ctx.createGain();
+    bg.gain.setValueAtTime(0.001, time);
+    bg.gain.linearRampToValueAtTime(sidechainPeak, time + (isKickStep ? 0.035 : 0.01));
+    bg.gain.exponentialRampToValueAtTime(0.001, time + STEP_SEC * 0.94);
+
+    osc1.connect(bassLp);
+    osc2.connect(bassLp);
+    bassLp.connect(bg);
+    bg.connect(musicToneFilter);
+    osc1.start(time);
+    osc2.start(time);
+    osc1.stop(time + STEP_SEC);
+    osc2.stop(time + STEP_SEC);
+  }
+
+  // 5. High-energy resonant cyberpunk synth lead/arp with slow LFO filter sweep & sidechain
+  {
+    const arpFreq = CYBER_ARP[step % CYBER_ARP.length];
+    const lead1 = ctx.createOscillator();
+    lead1.type = "sawtooth";
+    lead1.frequency.setValueAtTime(arpFreq, time);
+    lead1.detune.setValueAtTime(-6, time);
+
+    const lead2 = ctx.createOscillator();
+    lead2.type = "sawtooth";
+    lead2.frequency.setValueAtTime(arpFreq, time);
+    lead2.detune.setValueAtTime(6, time);
+
+    const lfo = Math.sin(time * 0.16 * Math.PI * 2) * 0.5 + 0.5;
+    const cutoff = 540 + lfo * 1450;
+
+    const arpLp = ctx.createBiquadFilter();
+    arpLp.type = "lowpass";
+    arpLp.frequency.setValueAtTime(cutoff, time);
+    arpLp.frequency.exponentialRampToValueAtTime(Math.max(280, cutoff * 0.42), time + STEP_SEC * 0.92);
+    arpLp.Q.setValueAtTime(3.8, time);
+
+    const arpPeak = isKickStep ? 0.12 : 0.24;
+    const ag = ctx.createGain();
+    ag.gain.setValueAtTime(0.001, time);
+    ag.gain.linearRampToValueAtTime(arpPeak, time + 0.01);
+    ag.gain.exponentialRampToValueAtTime(0.001, time + STEP_SEC * 0.9);
+
+    lead1.connect(arpLp);
+    lead2.connect(arpLp);
+    arpLp.connect(ag);
+    ag.connect(musicToneFilter);
+    lead1.start(time);
+    lead2.start(time);
+    lead1.stop(time + STEP_SEC);
+    lead2.stop(time + STEP_SEC);
   }
 }
 
@@ -389,16 +500,11 @@ export function startMusic() {
   const ctx = getContext();
   if (!ctx) return;
   unlockAudio();
-
-  if (!musicMasterGain) {
-    musicMasterGain = ctx.createGain();
-    musicMasterGain.gain.setValueAtTime(0.0001, ctx.currentTime);
-    musicMasterGain.connect(ctx.destination);
-  }
+  ensureMusicChain(ctx);
 
   const now = ctx.currentTime;
   musicMasterGain.gain.cancelScheduledValues(now);
-  musicMasterGain.gain.setTargetAtTime(BGM_VOLUME, now, 0.12);
+  musicMasterGain.gain.setTargetAtTime(BGM_VOLUME, now, 0.14);
 
   isMusicRunning = true;
   currentStep = 0;

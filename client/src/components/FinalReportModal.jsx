@@ -9,20 +9,20 @@ export default function FinalReportModal({ report, onRestart }) {
 
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 overflow-y-auto">
-      <div className="w-full max-w-3xl rounded-2xl border border-cyan-400/35 bg-[#0B1520] p-6 shadow-2xl space-y-5 my-auto">
-        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-800 pb-4">
+      <div className="w-full max-w-3xl rounded-2xl border border-[#00f0ff]/45 bg-[#050A12]/95 p-6 shadow-[0_0_40px_rgba(0,240,255,0.18)] space-y-5 my-auto">
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#00f0ff]/20 pb-4">
           <div>
-            <div className="font-mono text-xs tracking-widest text-cyan-400">
+            <div className="font-mono text-xs tracking-widest text-[#00f0ff] font-semibold">
               {m.collapseReason ? "EARLY COLLAPSE // DAY " + m.day : "DAY 30 POST-MORTEM // STEAM PAYOUT UNLOCKED"}
             </div>
-            <h1 className="mt-1 text-2xl font-bold text-white">{report.ending_title}</h1>
-            <div className="mt-1 font-mono text-xs text-amber-300">
+            <h1 className="mt-1 text-2xl font-extrabold text-white">{report.ending_title}</h1>
+            <div className="mt-1 font-mono text-xs text-[#ffb800] font-semibold">
               {report.archetype} • {report.hype_verdict}
             </div>
           </div>
           <button
             onClick={onRestart}
-            className="flex items-center gap-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 px-4 py-2 font-mono text-xs font-bold text-slate-950 transition cursor-pointer"
+            className="flex items-center gap-2 rounded-xl bg-[#00f0ff] hover:bg-cyan-300 shadow-[0_0_16px_rgba(0,240,255,0.35)] px-4 py-2 font-mono text-xs font-bold text-slate-950 transition cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" /> PLAY AGAIN
           </button>

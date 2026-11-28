@@ -93,6 +93,8 @@ export default function OpsGlobe({
   globeEvents = [],
   activeCrisis = null,
   onCrisisPinClick,
+  rotationRef,
+  withSidebarOffset = false,
 }) {
   const containerRef = useRef(null);
   const webglCanvasRef = useRef(null);
@@ -153,9 +155,9 @@ export default function OpsGlobe({
       diffuse: 1.2,
       mapSamples: 14000,
       mapBrightness: 5.5,
-      baseColor: [0.06, 0.14, 0.2],
-      markerColor: [1, 0.34, 0.22],
-      glowColor: [0.12, 0.55, 0.62],
+      baseColor: [0.04, 0.12, 0.2],
+      markerColor: [1, 0.16, 0.52],
+      glowColor: [0.0, 0.56, 0.72],
       markers: [],
     });
 
@@ -199,6 +201,11 @@ export default function OpsGlobe({
 
       const phi = phiRef.current;
       const theta = thetaRef.current;
+
+      if (rotationRef?.current) {
+        rotationRef.current.phi = phi;
+        rotationRef.current.theta = theta;
+      }
 
       globe.update({ phi, theta, width: size, height: size });
 
@@ -314,14 +321,19 @@ export default function OpsGlobe({
   const isFanCrisis = activeCrisis?.category === "fan";
 
   return (
-    <div className="relative flex items-center justify-center w-full h-full select-none">
+    <div
+      className={
+        "relative z-10 flex items-center justify-center w-full h-full select-none transition-[padding] duration-500 " +
+        (withSidebarOffset ? "pl-80 pr-5 pb-16 pt-8" : "")
+      }
+    >
       <div
         ref={containerRef}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerEnd}
         onPointerLeave={handlePointerEnd}
-        className="w-[min(68vh,560px)] aspect-square relative cursor-grab active:cursor-grabbing touch-none"
+        className="w-[min(64vh,540px)] aspect-square relative cursor-grab active:cursor-grabbing touch-none"
       >
         <canvas ref={webglCanvasRef} className="w-full h-full opacity-95 block" />
         <canvas
@@ -342,16 +354,16 @@ export default function OpsGlobe({
             style={{ opacity: 0, pointerEvents: "none" }}
             title={`${activeCrisis.region}: ${activeCrisis.title}`}
             className={
-              "absolute top-0 left-0 z-20 flex items-center justify-center w-9 h-9 rounded-full border-2 shadow-lg transition-opacity duration-150 cursor-pointer " +
+              "absolute top-0 left-0 z-20 flex items-center justify-center w-9 h-9 rounded-full border-2 transition-opacity duration-150 cursor-pointer " +
               (isFanCrisis
-                ? "border-cyan-300 bg-cyan-950/90 text-cyan-200 shadow-cyan-400/50 hover:scale-110"
-                : "border-rose-400 bg-rose-950/90 text-amber-300 shadow-rose-500/60 hover:scale-110")
+                ? "border-[#00f0ff] bg-[#050A12]/90 text-[#00f0ff] shadow-[0_0_16px_rgba(0,240,255,0.65)] hover:scale-110"
+                : "border-[#ff2a85] bg-[#160510]/90 text-[#ffb800] shadow-[0_0_18px_rgba(255,42,133,0.75)] hover:scale-110")
             }
           >
             <span
               className={
                 "absolute inset-0 rounded-full animate-ping opacity-55 " +
-                (isFanCrisis ? "bg-cyan-400" : "bg-rose-500")
+                (isFanCrisis ? "bg-[#00f0ff]" : "bg-[#ff2a85]")
               }
             />
             {isFanCrisis ? (

@@ -3,17 +3,18 @@ import { AlertTriangle, Clock, Send, Loader2, Radio } from "lucide-react";
 import { playHoverClick, playKeyClick } from "../utils/sfx.js";
 
 const TAG_COLORS = {
-  SERVER: "bg-cyan-500/20 text-cyan-300 border-cyan-500/30",
-  PR: "bg-emerald-500/20 text-emerald-300 border-emerald-500/30",
-  FINANCE: "bg-amber-500/20 text-amber-300 border-amber-500/30",
-  INVESTOR: "bg-purple-500/20 text-purple-300 border-purple-500/30",
+  SERVER: "bg-[#00f0ff]/15 text-[#00f0ff] border-[#00f0ff]/40",
+  PR: "bg-emerald-500/15 text-emerald-300 border-emerald-400/40",
+  FINANCE: "bg-[#ffb800]/15 text-[#ffb800] border-[#ffb800]/40",
+  INVESTOR: "bg-[#ff2a85]/15 text-[#ff2a85] border-[#ff2a85]/45",
 };
 
 const PRIORITY_STYLES = {
-  low: "bg-sky-500/15 text-sky-300 border-sky-400/35",
-  medium: "bg-amber-500/15 text-amber-300 border-amber-400/35",
-  high: "bg-orange-500/20 text-orange-300 border-orange-400/45",
-  critical: "bg-rose-500/20 text-rose-300 border-rose-500/50 animate-pulse",
+  low: "bg-[#00f0ff]/15 text-[#00f0ff] border-[#00f0ff]/45",
+  medium: "bg-[#ffb800]/15 text-[#ffb800] border-[#ffb800]/45",
+  high: "bg-orange-500/20 text-[#ffb800] border-orange-400/60 shadow-[0_0_10px_rgba(255,184,0,0.2)]",
+  critical:
+    "bg-[#ff2a85]/20 text-[#ff2a85] border-[#ff2a85]/70 shadow-[0_0_14px_rgba(255,42,133,0.4)] animate-pulse",
 };
 
 export default function CrisisOverlay({
@@ -48,16 +49,16 @@ export default function CrisisOverlay({
   const isCaution = !isUrgent && clampedPct <= 50;
 
   const barColorClass = isUrgent
-    ? "bg-rose-500 animate-pulse shadow-[0_0_10px_rgba(244,63,94,0.65)]"
+    ? "bg-[#ff2a85] animate-pulse shadow-[0_0_12px_rgba(255,42,133,0.75)]"
     : isCaution
-      ? "bg-amber-400"
-      : "bg-cyan-400";
+      ? "bg-[#ffb800] shadow-[0_0_8px_rgba(255,184,0,0.45)]"
+      : "bg-[#00f0ff] shadow-[0_0_8px_rgba(0,240,255,0.45)]";
 
   const timerTextClass = isUrgent
-    ? "text-rose-400 animate-pulse"
+    ? "text-[#ff2a85] animate-pulse"
     : isCaution
-      ? "text-amber-300"
-      : "text-cyan-300";
+      ? "text-[#ffb800]"
+      : "text-[#00f0ff]";
 
   const handleCustomSubmit = (e) => {
     e.preventDefault();
@@ -71,23 +72,23 @@ export default function CrisisOverlay({
     <div className="fixed bottom-5 left-80 right-5 z-20 flex justify-center pointer-events-none">
       <div
         className={
-          "pointer-events-auto w-full max-w-2xl rounded-2xl border bg-[#0B1520]/92 backdrop-blur-md p-5 shadow-2xl transition-all duration-200 " +
+          "pointer-events-auto w-full max-w-2xl rounded-2xl border cyber-glass p-5 transition-all duration-200 " +
           (isHighlighted
-            ? "border-cyan-400 ring-2 ring-cyan-400/50 shadow-cyan-500/20"
+            ? "border-[#00f0ff] ring-2 ring-[#00f0ff]/55 shadow-[0_0_32px_rgba(0,240,255,0.28)]"
             : isUrgent
-              ? "border-rose-500/60"
-              : "border-amber-400/35")
+              ? "border-[#ff2a85]/70 shadow-[0_0_30px_rgba(255,42,133,0.2)]"
+              : "border-[#00f0ff]/35 shadow-[0_0_28px_rgba(0,240,255,0.1)]")
         }
       >
         {lastEval && (
-          <div className="mb-3 flex items-center justify-between rounded-lg bg-slate-900/90 border border-cyan-500/25 px-3 py-1.5 text-xs font-mono">
-            <span className="text-cyan-300 truncate">LAST MOVE: {lastEval.outcome_headline}</span>
-            <span className="ml-2 shrink-0 font-bold text-amber-300">GRADE {lastEval.grade}</span>
+          <div className="mb-3 flex items-center justify-between rounded-lg bg-slate-950/85 border border-[#00f0ff]/25 px-3 py-1.5 text-xs font-mono">
+            <span className="text-[#00f0ff] truncate">LAST MOVE: {lastEval.outcome_headline}</span>
+            <span className="ml-2 shrink-0 font-bold text-[#ffb800]">GRADE {lastEval.grade}</span>
           </div>
         )}
 
         {isTimedOut && (
-          <div className="mb-3 flex items-center justify-center gap-2 rounded-lg border border-rose-500/60 bg-rose-950/80 px-3 py-2 font-mono text-xs font-bold tracking-wider text-rose-300 animate-pulse">
+          <div className="mb-3 flex items-center justify-center gap-2 rounded-lg border border-[#ff2a85]/70 bg-[#220615]/90 px-3 py-2 font-mono text-xs font-bold tracking-wider text-[#ff2a85] shadow-[0_0_16px_rgba(255,42,133,0.3)] animate-pulse">
             <Radio className="w-4 h-4" />
             TIME EXPIRED — DEV RADIO SILENCE
           </div>
@@ -95,7 +96,7 @@ export default function CrisisOverlay({
 
         <div className="flex items-center justify-between gap-2 font-mono text-xs">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="flex items-center gap-1.5 font-bold text-rose-400 tracking-wider uppercase truncate">
+            <span className="flex items-center gap-1.5 font-bold text-[#ff2a85] tracking-wider uppercase truncate">
               <AlertTriangle className="w-4 h-4 shrink-0" />
               {crisis.region}
             </span>
@@ -109,7 +110,7 @@ export default function CrisisOverlay({
             </span>
           </div>
           <div className="flex items-center gap-3 shrink-0">
-            <span className="text-slate-400">
+            <span className="text-slate-300 font-semibold">
               DAY {String(currentDay ?? crisis.day).padStart(2, "0")}
             </span>
             <span className={"flex items-center gap-1 font-bold tabular-nums " + timerTextClass}>
@@ -119,15 +120,15 @@ export default function CrisisOverlay({
           </div>
         </div>
 
-        <div className="mt-2 h-1.5 w-full rounded-full bg-slate-800/90 overflow-hidden">
+        <div className="mt-2 h-1.5 w-full rounded-full bg-slate-900/95 border border-slate-800 overflow-hidden">
           <div
             className={"h-full transition-[width] duration-100 ease-linear " + barColorClass}
             style={{ width: `${clampedPct}%` }}
           />
         </div>
 
-        <h2 className="mt-2.5 text-lg font-bold text-white">{crisis.title}</h2>
-        <p className="mt-1 text-sm text-slate-300 leading-relaxed">{crisis.description}</p>
+        <h2 className="mt-2.5 text-lg font-extrabold text-white tracking-tight">{crisis.title}</h2>
+        <p className="mt-1 text-sm text-slate-200 leading-relaxed">{crisis.description}</p>
 
         <div className="mt-4 grid gap-2">
           {(crisis.choices || []).map((c) => (
@@ -138,19 +139,23 @@ export default function CrisisOverlay({
               onMouseEnter={() => {
                 if (!inputsLocked) playHoverClick();
               }}
-              onClick={() => {
-                playKeyClick();
-                onChoose({ choiceId: c.id, choiceLabel: c.label });
-              }}
-              className="group flex items-center justify-between gap-3 rounded-xl border border-slate-700/80 bg-slate-900/80 hover:border-cyan-400/70 hover:bg-slate-800/90 disabled:opacity-45 disabled:cursor-not-allowed px-3.5 py-2.5 text-left transition cursor-pointer"
+              onClick={() => onChoose({ choiceId: c.id, choiceLabel: c.label })}
+              className="group flex items-center justify-between gap-3 rounded-xl border border-slate-700/80 bg-slate-950/80 hover:border-[#00f0ff]/75 hover:bg-slate-900/95 hover:shadow-[0_0_16px_rgba(0,240,255,0.14)] disabled:opacity-45 disabled:cursor-not-allowed px-3.5 py-2.5 text-left transition cursor-pointer"
             >
               <div className="flex items-center gap-3 min-w-0">
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-cyan-500/20 font-mono text-xs font-bold text-cyan-300">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[#00f0ff]/15 border border-[#00f0ff]/35 font-mono text-xs font-bold text-[#00f0ff] group-hover:bg-[#00f0ff] group-hover:text-slate-950 transition">
                   {c.id}
                 </span>
-                <span className="text-sm text-slate-100 group-hover:text-white">{c.label}</span>
+                <span className="text-sm text-slate-100 group-hover:text-white font-medium">
+                  {c.label}
+                </span>
               </div>
-              <span className={"shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] " + (TAG_COLORS[c.tag] || TAG_COLORS.SERVER)}>
+              <span
+                className={
+                  "shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] font-bold " +
+                  (TAG_COLORS[c.tag] || TAG_COLORS.SERVER)
+                }
+              >
                 {c.tag}
               </span>
             </button>
@@ -169,7 +174,7 @@ export default function CrisisOverlay({
               setCustomText(e.target.value);
             }}
             placeholder="Or type your own live dev response..."
-            className="flex-1 rounded-xl border border-slate-700/80 bg-black/40 px-3.5 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-cyan-400 focus:outline-none disabled:opacity-45"
+            className="flex-1 rounded-xl border border-slate-700/80 bg-black/55 px-3.5 py-2 text-xs text-white placeholder-slate-400 focus:border-[#00f0ff] focus:shadow-[0_0_12px_rgba(0,240,255,0.2)] focus:outline-none disabled:opacity-45"
           />
           <button
             type="submit"
@@ -177,7 +182,7 @@ export default function CrisisOverlay({
             onMouseEnter={() => {
               if (!inputsLocked && customText.trim()) playHoverClick();
             }}
-            className="flex items-center gap-1.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 disabled:opacity-40 disabled:cursor-not-allowed px-3.5 py-2 font-mono text-xs font-bold text-slate-950 transition cursor-pointer"
+            className="flex items-center gap-1.5 rounded-xl bg-[#00f0ff] hover:bg-cyan-300 shadow-[0_0_14px_rgba(0,240,255,0.35)] disabled:opacity-40 disabled:shadow-none disabled:cursor-not-allowed px-3.5 py-2 font-mono text-xs font-bold text-slate-950 transition cursor-pointer"
           >
             {isBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
             SEND
