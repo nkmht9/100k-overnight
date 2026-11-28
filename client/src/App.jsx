@@ -1,6 +1,19 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, Play } from "lucide-react";
 import { startGame, submitTurn, fetchFinalReport } from "./api/gameClient.js";
+import { useGameTimers } from "./hooks/useGameTimers.js";
+import {
+  playCountdownTick,
+  playCrisisPing,
+  playKeyClick,
+  playMiss,
+  playResolve,
+  setBgmEnabled as applyBgmEnabled,
+  setSfxEnabled as applySfxEnabled,
+  startMusic,
+  stopMusic,
+  unlockAudio,
+} from "./utils/sfx.js";
 import OpsGlobe from "./components/OpsGlobe.jsx";
 import MetricsPanel from "./components/MetricsPanel.jsx";
 import DayClock from "./components/DayClock.jsx";
@@ -8,24 +21,232 @@ import CrisisOverlay from "./components/CrisisOverlay.jsx";
 import FinalReportModal from "./components/FinalReportModal.jsx";
 
 export default function App() {
-  const [phase, setPhase] = useState("title"); // title | playing | timelapse | reporting | done
+  const [phase, setPhase] = useState("title"); // title | playing | reporting | done
   const [gameState, setGameState] = useState(null);
-  const [displayDay, setDisplayDay] = useState(1);
   const [livePlayers, setLivePlayers] = useState(102400);
   const [crisis, setCrisis] = useState(null);
-  const [pendingCrisis, setPendingCrisis] = useState(null);
-  const [feed, setFeed] = useState([]);
+  const [turnCount, setTurnCount] = useState(0);
+  const [globeEvents, setGlobeEvents] = useState([]);
+  const [feedBatch, setFeedBatch] = useState(null);
   const [lastEval, setLastEval] = useState(null);
   const [report, setReport] = useState(null);
   const [isBusy, setIsBusy] = useState(false);
+  const [timeoutFlash, setTimeoutFlash] = useState(false);
+  const [isRunEnding, setIsRunEnding] = useState(false);
+  const [crisisHighlighted, setCrisisHighlighted] = useState(false);
+  const [bgmEnabled, setBgmEnabled] = useState(true);
+  const [sfxEnabled, setSfxEnabled] = useState(true);
   const [error, setError] = useState("");
+
+  const inFlightRef = useRef(false);
+  const reportStartedRef = useRef(false);
+  const timeoutDelayRef = useRef(null);
+  const highlightTimerRef = useRef(null);
+  const lastCountdownTickRef = useRef(null);
+  const batchSeqRef = useRef(0);
+  const gameStateRef = useRef(gameState);
+  const crisisRef = useRef(crisis);
+  const currentDayRef = useRef(1);
+
+  gameStateRef.current = gameState;
+  crisisRef.current = crisis;
+
+  useEffect(() => {
+    return () => {
+      if (timeoutDelayRef.current) clearTimeout(timeoutDelayRef.current);
+      if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+      stopMusic();
+    };
+  }, []);
+
+  const handleToggleBgm = useCallback(() => {
+    unlockAudio();
+    setBgmEnabled((prev) => {
+      const next = !prev;
+      applyBgmEnabled(next);
+      return next;
+    });
+  }, []);
+
+  const handleToggleSfx = useCallback(() => {
+    unlockAudio();
+    setSfxEnabled((prev) => {
+      const next = !prev;
+      applySfxEnabled(next);
+      if (next) playKeyClick();
+      return next;
+    });
+  }, []);
+
+  const handleCrisisPinClick = useCallback(() => {
+    setCrisisHighlighted(true);
+    if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+    highlightTimerRef.current = setTimeout(() => {
+      setCrisisHighlighted(false);
+    }, 900);
+  }, []);
+
+  const triggerFinalReport = useCallback(async (finalState, collapseReason = null) => {
+    if (reportStartedRef.current || !finalState) return;
+    reportStartedRef.current = true;
+    setIsRunEnding(true);
+    setCrisis(null);
+    setTimeoutFlash(false);
+    setPhase("reporting");
+    setIsBusy(true);
+    setError("");
+    try {
+      const rep = await fetchFinalReport({
+        state: { ...finalState, day: collapseReason ? currentDayRef.current : 30 },
+        collapseReason,
+      });
+      setReport(rep.report);
+      setPhase("done");
+    } catch (err) {
+      reportStartedRef.current = false;
+      setError(err.message);
+    } finally {
+      setIsBusy(false);
+    }
+  }, []);
+
+  const handleChoice = useCallback(
+    async (selection) => {
+      if (inFlightRef.current || reportStartedRef.current) return;
+      const activeState = gameStateRef.current;
+      const prevCrisis = crisisRef.current;
+      if (!activeState || !prevCrisis) return;
+
+      const wasTimeout = Boolean(selection.missed) || selection.choiceId === "TIMEOUT";
+      const liveDay = currentDayRef.current;
+
+      inFlightRef.current = true;
+      setIsBusy(true);
+      setError("");
+
+      try {
+        const res = await submitTurn({
+          state: { ...activeState, day: liveDay },
+          crisis: prevCrisis,
+          ...selection,
+        });
+
+        const outcome = res.resolution_outcome || (wasTimeout ? "missed" : "resolved");
+        if (outcome === "missed") {
+          playMiss();
+        } else {
+          playResolve();
+        }
+
+        setTimeoutFlash(false);
+        setGlobeEvents((prev) => [
+          ...prev,
+          {
+            id: `evt-${Date.now()}-${prev.length + 1}`,
+            lat: prevCrisis.lat,
+            lng: prevCrisis.lng,
+            outcome,
+            impactScale: prevCrisis.impact_scale || 0.05,
+            category: prevCrisis.category || "server",
+          },
+        ]);
+
+        const syncedNextState = { ...res.state, day: liveDay };
+        setGameState(syncedNextState);
+        setLastEval(res.evaluation);
+        if (res.evaluation?.social_reactions?.length) {
+          batchSeqRef.current += 1;
+          setFeedBatch({
+            id: batchSeqRef.current,
+            posts: res.evaluation.social_reactions,
+            reset: false,
+          });
+        }
+
+        if (res.isRunComplete || reportStartedRef.current) {
+          inFlightRef.current = false;
+          setIsBusy(false);
+          await triggerFinalReport(syncedNextState, res.collapseReason);
+          return;
+        }
+
+        setCrisis(res.nextCrisis);
+        setTurnCount((n) => n + 1);
+        lastCountdownTickRef.current = null;
+        if (res.nextCrisis) {
+          setTimeout(() => playCrisisPing(), 240);
+        }
+      } catch (err) {
+        setTimeoutFlash(false);
+        setError(err.message);
+      } finally {
+        inFlightRef.current = false;
+        setIsBusy(false);
+      }
+    },
+    [triggerFinalReport],
+  );
+
+  const handleCrisisTimeout = useCallback(() => {
+    if (inFlightRef.current || reportStartedRef.current || !crisisRef.current) return;
+    playMiss();
+    setTimeoutFlash(true);
+    timeoutDelayRef.current = setTimeout(() => {
+      handleChoice({ choiceId: "TIMEOUT", missed: true });
+    }, 650);
+  }, [handleChoice]);
+
+  const handleRunComplete = useCallback(() => {
+    if (reportStartedRef.current) return;
+    setIsRunEnding(true);
+    if (timeoutDelayRef.current) {
+      clearTimeout(timeoutDelayRef.current);
+      timeoutDelayRef.current = null;
+    }
+    const latestState = gameStateRef.current;
+    if (latestState) {
+      triggerFinalReport({ ...latestState, day: 30 }, null);
+    }
+  }, [triggerFinalReport]);
+
+  const crisisKey = crisis ? `${turnCount}-${crisis.title}` : null;
+
+  const {
+    currentDay,
+    progressPct,
+    remainingRunSec,
+    crisisRemainingSec,
+    crisisPct,
+    resetRunClock,
+  } = useGameTimers({
+    isRunning: phase === "playing" && !isRunEnding,
+    isPaused: isBusy || timeoutFlash,
+    crisisKey,
+    decisionSec: crisis?.decision_window_sec,
+    onCrisisTimeout: handleCrisisTimeout,
+    onRunComplete: handleRunComplete,
+  });
+
+  currentDayRef.current = currentDay;
+
+  // Crisp countdown tick during final 5 seconds of active crisis timer
+  useEffect(() => {
+    if (phase !== "playing" || isBusy || timeoutFlash || isRunEnding || !crisis) return;
+    if (crisisRemainingSec > 0 && crisisRemainingSec <= 5) {
+      const tickId = `${crisisKey}:${crisisRemainingSec}`;
+      if (lastCountdownTickRef.current !== tickId) {
+        lastCountdownTickRef.current = tickId;
+        playCountdownTick();
+      }
+    }
+  }, [phase, isBusy, timeoutFlash, isRunEnding, crisis, crisisKey, crisisRemainingSec]);
 
   // Subtle live player jitter while playing
   useEffect(() => {
     if (!gameState || phase === "title" || phase === "done") return;
     setLivePlayers(gameState.playerBase);
     const id = setInterval(() => {
-      setLivePlayers((prev) => {
+      setLivePlayers(() => {
         const jitter = Math.round(gameState.playerBase * (Math.random() * 0.016 - 0.008));
         return Math.max(0, gameState.playerBase + jitter);
       });
@@ -33,70 +254,42 @@ export default function App() {
     return () => clearInterval(id);
   }, [gameState, phase]);
 
-  // Smooth time-lapse day counter between crises
-  useEffect(() => {
-    if (phase !== "timelapse" || !gameState) return;
-    if (displayDay >= gameState.day) {
-      setCrisis(pendingCrisis);
-      setPendingCrisis(null);
-      setPhase("playing");
-      return;
-    }
-    const timer = setTimeout(() => setDisplayDay((d) => d + 1), 650);
-    return () => clearTimeout(timer);
-  }, [phase, displayDay, gameState, pendingCrisis]);
-
   const handleLaunch = async () => {
+    unlockAudio();
+    playKeyClick();
+    if (bgmEnabled) startMusic();
+
+    if (timeoutDelayRef.current) {
+      clearTimeout(timeoutDelayRef.current);
+      timeoutDelayRef.current = null;
+    }
+    inFlightRef.current = false;
+    reportStartedRef.current = false;
+    lastCountdownTickRef.current = null;
     setIsBusy(true);
     setError("");
     setReport(null);
     setLastEval(null);
+    setTimeoutFlash(false);
+    setIsRunEnding(false);
+    setCrisisHighlighted(false);
+    setGlobeEvents([]);
+    setTurnCount(0);
     try {
       const res = await startGame();
+      resetRunClock();
       setGameState(res.state);
-      setDisplayDay(res.state.day);
       setLivePlayers(res.state.playerBase);
-      setFeed(res.initialFeed || []);
-      setCrisis(res.crisis);
-      setPhase("playing");
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setIsBusy(false);
-    }
-  };
-
-  const handleChoice = async (selection) => {
-    setIsBusy(true);
-    setError("");
-    try {
-      const res = await submitTurn({
-        state: gameState,
-        crisis,
-        ...selection,
+      batchSeqRef.current += 1;
+      setFeedBatch({
+        id: batchSeqRef.current,
+        posts: res.initialFeed || [],
+        reset: true,
       });
-
-      setGameState(res.state);
-      setLastEval(res.evaluation);
-      if (res.evaluation?.social_reactions?.length) {
-        setFeed((prev) => [...res.evaluation.social_reactions, ...prev].slice(0, 12));
-      }
-
-      if (res.isRunComplete) {
-        setCrisis(null);
-        setDisplayDay(res.state.day);
-        setPhase("reporting");
-        const rep = await fetchFinalReport({
-          state: res.state,
-          collapseReason: res.collapseReason,
-        });
-        setReport(rep.report);
-        setPhase("done");
-      } else {
-        setCrisis(null);
-        setPendingCrisis(res.nextCrisis);
-        setPhase("timelapse");
-      }
+      setCrisis(res.crisis);
+      setTurnCount(1);
+      setPhase("playing");
+      playCrisisPing();
     } catch (err) {
       setError(err.message);
     } finally {
@@ -106,7 +299,11 @@ export default function App() {
 
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-[#070D14] text-slate-100">
-      <OpsGlobe pings={gameState?.activePings || []} />
+      <OpsGlobe
+        globeEvents={globeEvents}
+        activeCrisis={phase === "playing" && !isRunEnding ? crisis : null}
+        onCrisisPinClick={handleCrisisPinClick}
+      />
 
       {phase === "title" && (
         <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#070D14]/75 backdrop-blur-sm p-6">
@@ -138,19 +335,31 @@ export default function App() {
           <MetricsPanel
             state={gameState}
             livePlayers={livePlayers}
-            feed={feed}
+            feedBatch={feedBatch}
             lastGrade={lastEval?.grade}
           />
           <DayClock
-            displayDay={displayDay}
-            isPaused={phase === "playing"}
+            currentDay={currentDay}
+            progressPct={progressPct}
+            remainingRunSec={remainingRunSec}
             isBusy={isBusy || phase === "reporting"}
+            isComplete={isRunEnding || phase === "done"}
+            bgmEnabled={bgmEnabled}
+            sfxEnabled={sfxEnabled}
+            onToggleBgm={handleToggleBgm}
+            onToggleSfx={handleToggleSfx}
           />
           {phase === "playing" && (
             <CrisisOverlay
               crisis={crisis}
+              currentDay={currentDay}
               lastEval={lastEval}
               isBusy={isBusy}
+              isTimedOut={timeoutFlash}
+              isDisabled={isRunEnding}
+              isHighlighted={crisisHighlighted}
+              crisisRemainingSec={crisisRemainingSec}
+              crisisPct={crisisPct}
               onChoose={handleChoice}
             />
           )}
