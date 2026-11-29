@@ -2,14 +2,32 @@ import { GoogleGenAI } from "@google/genai";
 
 const client = new GoogleGenAI(); // automatically reads GEMINI_API_KEY from .env
 
-const MODELS = ["gemini-4-hydrogen", "gemini-3.8-flash"];
+const MODELS = ["gemini-3.8-flash", "gemini-4-hydrogen"];
 const RETRYABLE_STATUSES = new Set([429, 500, 503]);
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+const withTimeout = (promise, ms = 15000) => {
+  let timer;
+  const timeoutPromise = new Promise((_, reject) => {
+    timer = setTimeout(
+      () =>
+        reject(
+          Object.assign(new Error(`Gemini timeout after ${ms}ms`), {
+            status: 503,
+          }),
+        ),
+      ms,
+    );
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() =>
+    clearTimeout(timer),
+  );
+};
+
 async function createInteractionWithRetry(
   request,
-  { retriesPerModel = 3, baseDelayMs = 1000 } = {},
+  { retriesPerModel = 2, baseDelayMs = 1000, timeoutMs = 15000 } = {},
 ) {
   let lastError;
 
@@ -17,10 +35,13 @@ async function createInteractionWithRetry(
     for (let attempt = 1; attempt <= retriesPerModel; attempt++) {
       try {
         const start = Date.now();
-        const interaction = await client.interactions.create({
-          ...request,
-          model,
-        });
+        const interaction = await withTimeout(
+          client.interactions.create({
+            ...request,
+            model,
+          }),
+          timeoutMs,
+        );
         return { interaction, model, latencyMs: Date.now() - start };
       } catch (err) {
         lastError = err;

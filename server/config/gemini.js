@@ -2,9 +2,31 @@ import { GoogleGenAI } from "@google/genai";
 
 const client = new GoogleGenAI(); // reads GEMINI_API_KEY from env
 
-const MODELS = ["gemini-4-hydrogen", "gemini-3.8-flash"];
+const MODELS = [
+  "gemini-4-hydrogen",
+  "gemini-3.5-flash-lite",
+  "gemini-3.8-flash",
+];
 const RETRYABLE_STATUSES = new Set([429, 500, 503]);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const withTimeout = (promise, ms = 15000) => {
+  let timer;
+  const timeoutPromise = new Promise((_, reject) => {
+    timer = setTimeout(
+      () =>
+        reject(
+          Object.assign(new Error(`Gemini timeout after ${ms}ms`), {
+            status: 503,
+          }),
+        ),
+      ms,
+    );
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() =>
+    clearTimeout(timer),
+  );
+};
 
 export const SYSTEM_RULES = `You are the live AI Game Master & Crisis Evaluator for "100K Overnight", a fast-paced 5-minute adaptive survival simulation about a 0-budget solo indie developer whose game unexpectedly explodes to 100,000+ concurrent players on Steam 30 days before the first Steam payout arrives.
 
@@ -13,8 +35,8 @@ RULES:
 2. Keep ALL text punchy and scannable: crisis title <= 6 words; crisis description <= 35 words; each choice label <= 14 words; each social post <= 18 words.
 3. Always return accurate lat (-90 to 90) and lng (-180 to 180) coordinates matching the crisis region.
 4. Calibrate crisis timers and globe impact scale:
-   - Assign short decision_window_sec (10–14 sec) for low/medium minor "fan" requests, and longer decision_window_sec (20–28 sec) for high/critical infrastructure ("server"), "finance", or "investor" crises.
-   - Assign impact_scale between 0.03 and 0.11: 0.03–0.05 for small localized issues, 0.08–0.11 for major regional crashes or scandals (0.05–0.08 for mid-sized events).
+  - Assign short decision_window_sec (10–14 sec) for low/medium minor "fan" requests, and longer decision_window_sec (20–28 sec) for high/critical infrastructure ("server"), "finance", or "investor" crises.
+  - Assign impact_scale between 0.03 and 0.11: 0.03–0.05 for small localized issues, 0.08–0.11 for major regional crashes or scandals (0.05–0.08 for mid-sized events).
 5. Multi-platform Live Fan Feed: return 4 to 6 punchy reactions spread across all three parody platforms ("Steem", "Discorn", and "Y") with realistic gamer/creator handles and accurate sentiment ("positive", "negative", or "neutral").
 6. Evaluate player moves realistically against current metrics and active memory flags. Reward smart trade-offs; punish broken promises, corporate fluff, or ignoring server burn. If the player misses the decision timer (TIMEOUT / developer radio silence), punish harshly with steeper negative deltas scaled to crisis priority (grade D or F, equity_sold_delta = 0) and angry posts calling out dev silence.
 7. Bank balance can go negative (debt) from emergency scaling; investor interest rises on viral traction and drops on PR disasters; Steam payout ONLY unlocks after Day 30.
@@ -27,7 +49,10 @@ const CRISIS_SCHEMA = {
     region: { type: "string" },
     lat: { type: "number", minimum: -90, maximum: 90 },
     lng: { type: "number", minimum: -180, maximum: 180 },
-    category: { type: "string", enum: ["fan", "server", "finance", "investor"] },
+    category: {
+      type: "string",
+      enum: ["fan", "server", "finance", "investor"],
+    },
     priority: { type: "string", enum: ["low", "medium", "high", "critical"] },
     decision_window_sec: { type: "integer", minimum: 10, maximum: 28 },
     impact_scale: { type: "number", minimum: 0.03, maximum: 0.11 },
@@ -42,7 +67,10 @@ const CRISIS_SCHEMA = {
         properties: {
           id: { type: "string", enum: ["A", "B", "C"] },
           label: { type: "string" },
-          tag: { type: "string", enum: ["SERVER", "PR", "FINANCE", "INVESTOR"] },
+          tag: {
+            type: "string",
+            enum: ["SERVER", "PR", "FINANCE", "INVESTOR"],
+          },
         },
         required: ["id", "label", "tag"],
       },
@@ -88,7 +116,13 @@ const EVALUATION_SCHEMA = {
         investor_interest: { type: "integer" },
         equity_sold_delta: { type: "integer" },
       },
-      required: ["player_base", "player_mood", "bank_balance", "investor_interest", "equity_sold_delta"],
+      required: [
+        "player_base",
+        "player_mood",
+        "bank_balance",
+        "investor_interest",
+        "equity_sold_delta",
+      ],
     },
     social_reactions: {
       type: "array",
@@ -98,7 +132,13 @@ const EVALUATION_SCHEMA = {
     },
     new_memory_flag: { type: "string" },
   },
-  required: ["outcome_headline", "grade", "deltas", "social_reactions", "new_memory_flag"],
+  required: [
+    "outcome_headline",
+    "grade",
+    "deltas",
+    "social_reactions",
+    "new_memory_flag",
+  ],
 };
 
 export const SCHEMAS = {
@@ -138,7 +178,12 @@ export const SCHEMAS = {
       archetype: { type: "string" },
       hype_verdict: {
         type: "string",
-        enum: ["VIRAL_JUGGERNAUT", "CULT_HIT", "FADING_SPARK", "CRASHED_AND_BURNED"],
+        enum: [
+          "VIRAL_JUGGERNAUT",
+          "CULT_HIT",
+          "FADING_SPARK",
+          "CRASHED_AND_BURNED",
+        ],
       },
       player_base_report: { type: "string" },
       financial_verdict: { type: "string" },
@@ -169,36 +214,49 @@ export const SCHEMAS = {
   },
 };
 
-export async function callGeminiJSON(prompt, schema, { retriesPerModel = 3, baseDelayMs = 900 } = {}) {
+export async function callGeminiJSON(
+  prompt,
+  schema,
+  { retriesPerModel = 1, baseDelayMs = 800, timeoutMs = 25000 } = {},
+) {
   let lastError;
 
   for (const model of MODELS) {
     for (let attempt = 1; attempt <= retriesPerModel; attempt++) {
       try {
         const start = Date.now();
-        const interaction = await client.interactions.create({
-          model,
-          input: SYSTEM_RULES + "\n\n" + prompt,
-          generation_config: {
-            thinking_level: "low",
-          },
-          response_format: {
-            type: "text",
-            mime_type: "application/json",
-            schema,
-          },
-        });
+        const thinkingLevel = model.includes("flash-lite") ? "minimal" : "low";
+        const interaction = await withTimeout(
+          client.interactions.create({
+            model,
+            input: SYSTEM_RULES + "\n\n" + prompt,
+            generation_config: {
+              thinking_level: thinkingLevel,
+            },
+            response_format: {
+              type: "text",
+              mime_type: "application/json",
+              schema,
+            },
+          }),
+          timeoutMs,
+        );
 
         const latencyMs = Date.now() - start;
         const data = JSON.parse(interaction.output_text);
         const usage = interaction.usage ?? null;
-        console.log(`[Gemini] ${model} OK in ${latencyMs}ms | tokens:`, usage?.total_tokens ?? "n/a");
+        console.log(
+          `[Gemini] ${model} OK in ${latencyMs}ms | tokens:`,
+          usage?.total_tokens ?? "n/a",
+        );
         return { data, meta: { model, latencyMs, usage } };
       } catch (err) {
         lastError = err;
         const status = err?.status ?? err?.statusCode;
         const isRetryable = RETRYABLE_STATUSES.has(status);
-        console.warn(`[Gemini] ${model} attempt ${attempt}/${retriesPerModel} failed (status: ${status ?? "unknown"}): ${err.message}`);
+        console.warn(
+          `[Gemini] ${model} attempt ${attempt}/${retriesPerModel} failed (status: ${status ?? "unknown"}): ${err.message}`,
+        );
 
         if (!isRetryable) throw err;
         if (attempt < retriesPerModel) {
