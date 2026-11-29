@@ -5,7 +5,7 @@ const TICK_MS = 100;
 
 export function useGameTimers({
   isRunning, // true only during active gameplay (not title/report screens)
-  isPaused, // true while waiting on /api/game/start, /turn, or /report
+  isPaused, // true while waiting on /api/game/start, /turn, /report, or modal pause
   crisisKey, // unique key per crisis (e.g. `${turnCount}-${crisis?.title}`)
   decisionSec, // crisis.decision_window_sec from Gemini (fallback 16s)
   onCrisisTimeout,
@@ -15,10 +15,13 @@ export function useGameTimers({
   const [crisisRemainingMs, setCrisisRemainingMs] = useState(
     (decisionSec || 16) * 1000,
   );
+  const [isFastForwarding, setIsFastForwarding] = useState(false);
 
+  const elapsedMsRef = useRef(0);
   const lastTickRef = useRef(null);
   const timeoutFiredRef = useRef(false);
   const runEndedRef = useRef(false);
+  const ffRafRef = useRef(null);
 
   const onTimeoutRef = useRef(onCrisisTimeout);
   const onCompleteRef = useRef(onRunComplete);
@@ -29,10 +32,64 @@ export function useGameTimers({
 
   // Reset the master 5-min clock when a fresh run begins
   const resetRunClock = useCallback(() => {
+    if (ffRafRef.current) {
+      cancelAnimationFrame(ffRafRef.current);
+      ffRafRef.current = null;
+    }
+    setIsFastForwarding(false);
+    elapsedMsRef.current = 0;
     setElapsedMs(0);
     runEndedRef.current = false;
     timeoutFiredRef.current = false;
     lastTickRef.current = Date.now();
+  }, []);
+
+  // Smoothly fast-forward the master clock over durationMs (default 1.2s)
+  const fastForwardSeconds = useCallback((skipSec, durationMs = 1200) => {
+    const skipMs = Math.max(0, Number(skipSec) || 0) * 1000;
+    if (skipMs <= 0) return Promise.resolve();
+
+    if (ffRafRef.current) {
+      cancelAnimationFrame(ffRafRef.current);
+      ffRafRef.current = null;
+    }
+
+    const fromElapsed = elapsedMsRef.current;
+    const toElapsed = Math.min(TOTAL_RUN_MS, fromElapsed + skipMs);
+    const startTime = performance.now();
+    setIsFastForwarding(true);
+
+    return new Promise((resolve) => {
+      const step = (now) => {
+        const t = Math.min(1, (now - startTime) / durationMs);
+        // Smooth ease-in-out cubic
+        const eased = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+        const current = Math.round(fromElapsed + (toElapsed - fromElapsed) * eased);
+        elapsedMsRef.current = current;
+        setElapsedMs(current);
+
+        if (t < 1) {
+          ffRafRef.current = requestAnimationFrame(step);
+        } else {
+          ffRafRef.current = null;
+          elapsedMsRef.current = toElapsed;
+          setElapsedMs(toElapsed);
+          setIsFastForwarding(false);
+          if (toElapsed >= TOTAL_RUN_MS && !runEndedRef.current) {
+            runEndedRef.current = true;
+            setTimeout(() => onCompleteRef.current?.(), 0);
+          }
+          resolve();
+        }
+      };
+      ffRafRef.current = requestAnimationFrame(step);
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (ffRafRef.current) cancelAnimationFrame(ffRafRef.current);
+    };
   }, []);
 
   // Reset only the crisis decision window when a new crisis arrives
@@ -43,7 +100,7 @@ export function useGameTimers({
 
   // Unified 100ms ticker for both master run clock and active crisis timer
   useEffect(() => {
-    if (!isRunning || isPaused) {
+    if (!isRunning || isPaused || isFastForwarding) {
       lastTickRef.current = null;
       return;
     }
@@ -59,6 +116,7 @@ export function useGameTimers({
       setElapsedMs((prev) => {
         if (runEndedRef.current) return prev;
         const next = Math.min(TOTAL_RUN_MS, prev + delta);
+        elapsedMsRef.current = next;
         if (next >= TOTAL_RUN_MS && !runEndedRef.current) {
           runEndedRef.current = true;
           setTimeout(() => onCompleteRef.current?.(), 0);
@@ -81,7 +139,7 @@ export function useGameTimers({
     }, TICK_MS);
 
     return () => clearInterval(id);
-  }, [isRunning, isPaused, crisisKey]);
+  }, [isRunning, isPaused, isFastForwarding, crisisKey]);
 
   const progressPct = Math.min(100, (elapsedMs / TOTAL_RUN_MS) * 100);
   const currentDay = Math.min(
@@ -104,6 +162,8 @@ export function useGameTimers({
     remainingRunSec,
     crisisRemainingSec,
     crisisPct,
+    isFastForwarding,
     resetRunClock,
+    fastForwardSeconds,
   };
 }

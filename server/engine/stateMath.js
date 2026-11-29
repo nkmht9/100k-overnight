@@ -142,34 +142,36 @@ export function applyTurnOutcome(
   let investorDelta;
   let equityDelta;
 
+  const minBankDelta = toFinite(state.day, 1) < 15 ? -18000 : -28000;
+
   if (isMissed) {
     const floor = PRIORITY_MISS_FLOORS[crisisPriority] || PRIORITY_MISS_FLOORS.medium;
     playerDelta = clamp(Math.min(toFinite(d.player_base, floor.playerBase), floor.playerBase), -45000, 0);
     moodDelta = clamp(Math.min(toFinite(d.player_mood, floor.playerMood), floor.playerMood), -35, 0);
-    bankDelta = clamp(Math.min(toFinite(d.bank_balance, 0), 0), -50000, 0);
+    bankDelta = clamp(Math.min(toFinite(d.bank_balance, 0), 0), minBankDelta, 0);
     investorDelta = clamp(Math.min(toFinite(d.investor_interest, 0), 0), -30, 0);
     equityDelta = 0;
   } else {
     playerDelta = clamp(d.player_base ?? 0, -35000, 45000);
     moodDelta = clamp(d.player_mood ?? 0, -30, 30);
-    bankDelta = clamp(d.bank_balance ?? 0, -45000, 75000);
+    bankDelta = clamp(d.bank_balance ?? 0, minBankDelta, 75000);
     investorDelta = clamp(d.investor_interest ?? 0, -25, 25);
     equityDelta = clamp(d.equity_sold_delta ?? 0, 0, 25);
   }
 
-  const playerBase = Math.max(0, state.playerBase + playerDelta);
-  const peakPlayerBase = Math.max(state.peakPlayerBase, playerBase);
-  const playerMood = clamp(state.playerMood + moodDelta, 0, 100);
-  const investorInterest = clamp(state.investorInterest + investorDelta, 0, 100);
-  const equitySold = clamp(state.equitySold + equityDelta, 0, 49);
+  const playerBase = Math.max(0, Math.round(toFinite(state.playerBase, 0) + playerDelta));
+  const peakPlayerBase = Math.max(Math.round(toFinite(state.peakPlayerBase, playerBase)), playerBase);
+  const playerMood = clamp(toFinite(state.playerMood, 0) + moodDelta, 0, 100);
+  const investorInterest = clamp(toFinite(state.investorInterest, 0) + investorDelta, 0, 100);
+  const equitySold = clamp(toFinite(state.equitySold, 0) + equityDelta, 0, 49);
 
-  // Deterministic server burn + hidden Steam vault accrual across elapsed days
-  const dailyBurn = Math.round(playerBase * 0.012);
+  // Deterministic server burn (softened ~37.5% to avoid premature forced bankruptcy) + hidden Steam vault accrual
+  const dailyBurn = Math.round(playerBase * 0.0075);
   const periodBurn = dailyBurn * elapsedDays;
-  const bankBalance = Math.round(state.bankBalance + bankDelta - periodBurn);
+  const bankBalance = Math.round(toFinite(state.bankBalance, 0) + bankDelta - periodBurn);
 
   const dailySteamAccrual = Math.round(playerBase * (0.06 + (playerMood / 100) * 0.1));
-  const accruedSteamNet = Math.round(state.accruedSteamNet + dailySteamAccrual * elapsedDays);
+  const accruedSteamNet = Math.round(toFinite(state.accruedSteamNet, 0) + dailySteamAccrual * elapsedDays);
 
   // Keep memory flags compact (max 6) to protect token budget
   const memoryFlags = [...state.memoryFlags];
@@ -198,7 +200,7 @@ export function applyTurnOutcome(
   let collapseReason = null;
   if (playerBase < 1500) collapseReason = "SERVER_GHOST_TOWN";
   else if (playerMood <= 0) collapseReason = "STEAM_REVIEW_BOMB_DELISTING";
-  else if (bankBalance <= -60000) collapseReason = "CLOUD_BANKRUPTCY";
+  else if (bankBalance <= -95000) collapseReason = "CLOUD_BANKRUPTCY";
 
   const isRunComplete = Boolean(collapseReason) || nextBeatIndex >= CRISIS_DAYS.length;
 

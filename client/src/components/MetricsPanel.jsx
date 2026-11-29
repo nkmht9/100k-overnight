@@ -1,109 +1,14 @@
-import { useEffect, useRef, useState } from "react";
-import { Users, DollarSign, TrendingUp, Smile, MessageSquare } from "lucide-react";
-import { playKeyClick } from "../utils/sfx.js";
+import { Users, DollarSign, TrendingUp, Smile, Cpu } from "lucide-react";
 
 const fmtMoney = (n) => (n < 0 ? "-$" + Math.abs(n).toLocaleString() : "$" + n.toLocaleString());
 
-const PLATFORM_TABS = [
-  { id: "ALL", label: "ALL" },
-  { id: "Steem", label: "STEEM" },
-  { id: "Discorn", label: "DISCORN" },
-  { id: "Y", label: "Y" },
-];
-
-const PLATFORM_BADGE = {
-  Steem: "bg-sky-500/15 text-sky-300 border-sky-400/35",
-  Discorn: "bg-indigo-500/15 text-indigo-300 border-indigo-400/35",
-  Y: "bg-zinc-100/15 text-zinc-100 border-zinc-400/40",
-};
-
-const SENTIMENT_ACCENT = {
-  positive: "border-l-emerald-400",
-  negative: "border-l-rose-500",
-  neutral: "border-l-slate-500",
-};
-
-function formatRelativeAge(receivedAt, nowMs) {
-  const sec = Math.max(0, Math.floor((nowMs - receivedAt) / 1000));
-  if (sec < 3) return "just now";
-  if (sec < 60) return `${sec}s ago`;
-  const mins = Math.floor(sec / 60);
-  return `${mins}m ago`;
-}
-
-export default function MetricsPanel({ state, livePlayers, feedBatch, lastGrade }) {
-  const [activeTab, setActiveTab] = useState("ALL");
-  const [visiblePosts, setVisiblePosts] = useState([]);
-  const [nowMs, setNowMs] = useState(() => Date.now());
-
-  const queueRef = useRef([]);
-  const dripTimerRef = useRef(null);
-  const seqRef = useRef(0);
-
-  // Relative timestamp ticker
-  useEffect(() => {
-    const id = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, []);
-
-  // Cleanup drip timer on unmount
-  useEffect(() => {
-    return () => {
-      if (dripTimerRef.current) clearTimeout(dripTimerRef.current);
-    };
-  }, []);
-
-  // Enqueue incoming reaction batches and drip-feed one post every 2.0–3.2s
-  useEffect(() => {
-    if (!feedBatch) return;
-
-    if (feedBatch.reset) {
-      if (dripTimerRef.current) {
-        clearTimeout(dripTimerRef.current);
-        dripTimerRef.current = null;
-      }
-      queueRef.current = [];
-      setVisiblePosts([]);
-    }
-
-    const incoming = Array.isArray(feedBatch.posts) ? feedBatch.posts : [];
-    if (incoming.length === 0) return;
-
-    queueRef.current.push(...incoming);
-
-    const scheduleNext = (delayMs) => {
-      if (dripTimerRef.current || queueRef.current.length === 0) return;
-      dripTimerRef.current = setTimeout(() => {
-        dripTimerRef.current = null;
-        const nextPost = queueRef.current.shift();
-        if (nextPost) {
-          seqRef.current += 1;
-          const stamped = {
-            ...nextPost,
-            _id: `post-${seqRef.current}-${Date.now()}`,
-            receivedAt: Date.now(),
-          };
-          setVisiblePosts((prev) => [stamped, ...prev].slice(0, 24));
-        }
-        if (queueRef.current.length > 0) {
-          scheduleNext(2000 + Math.floor(Math.random() * 1200));
-        }
-      }, delayMs);
-    };
-
-    // Drip the first post quickly so feedback feels immediate, then 2.0–3.2s cadence
-    scheduleNext(350);
-  }, [feedBatch]);
-
+export default function MetricsPanel({ state, livePlayers, lastGrade }) {
   const isDebt = state.bankBalance < 0;
-  const filteredPosts =
-    activeTab === "ALL"
-      ? visiblePosts
-      : visiblePosts.filter((p) => p.platform === activeTab);
+  const flags = Array.isArray(state.memoryFlags) ? state.memoryFlags.slice(-3) : [];
 
   return (
-    <aside className="fixed top-5 left-5 bottom-5 z-20 w-72 flex flex-col gap-3 rounded-xl border border-[#00f0ff]/30 cyber-glass p-4 font-mono shadow-[0_0_28px_rgba(0,240,255,0.09)] overflow-hidden">
-      <div className="flex items-center justify-between border-b border-[#00f0ff]/20 pb-2.5">
+    <aside className="fixed top-4 left-4 z-20 w-64 xl:w-72 flex flex-col gap-2.5 rounded-xl border border-[#00f0ff]/30 cyber-glass p-3.5 font-mono shadow-[0_0_28px_rgba(0,240,255,0.1)]">
+      <div className="flex items-center justify-between border-b border-[#00f0ff]/20 pb-2">
         <div>
           <div className="text-[10px] tracking-[0.22em] text-[#00f0ff] font-semibold">LIVE TELEMETRY</div>
           <div className="text-sm font-extrabold text-white tracking-wide">100K OVERNIGHT</div>
@@ -115,7 +20,7 @@ export default function MetricsPanel({ state, livePlayers, feedBatch, lastGrade 
         )}
       </div>
 
-      <div className="space-y-3 text-xs">
+      <div className="space-y-2.5 text-xs">
         <div className="rounded-lg bg-slate-950/75 border border-[#00f0ff]/20 p-2.5">
           <div className="flex items-center justify-between text-slate-300">
             <span className="flex items-center gap-1.5">
@@ -190,79 +95,24 @@ export default function MetricsPanel({ state, livePlayers, feedBatch, lastGrade 
             </div>
           </div>
         </div>
-      </div>
 
-      <div className="flex-1 flex flex-col min-h-0 border-t border-[#00f0ff]/20 pt-2.5">
-        <div className="flex items-center justify-between text-[10px] tracking-widest text-slate-300 mb-2">
-          <span className="flex items-center gap-1.5 font-semibold">
-            <MessageSquare className="w-3 h-3 text-[#00f0ff]" /> COMMUNITY PULSE
-          </span>
-          <span className="flex items-center gap-1 text-[9px] text-[#00f0ff] font-bold">
-            <span className="h-1.5 w-1.5 rounded-full bg-[#00f0ff] animate-pulse" /> LIVE
-          </span>
-        </div>
-
-        <div className="grid grid-cols-4 gap-1 mb-2">
-          {PLATFORM_TABS.map((tab) => {
-            const isActive = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => {
-                  playKeyClick();
-                  setActiveTab(tab.id);
-                }}
-                className={
-                  "rounded border py-1 text-[9px] font-bold tracking-wider transition cursor-pointer " +
-                  (isActive
-                    ? "border-cyan-400/70 bg-cyan-500/20 text-cyan-200"
-                    : "border-slate-800 bg-slate-900/70 text-slate-400 hover:text-slate-200 hover:border-slate-700")
-                }
-              >
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="flex-1 overflow-y-auto space-y-2 pr-1">
-          {filteredPosts.length === 0 ? (
-            <div className="rounded-lg border border-slate-800/70 bg-slate-900/40 p-2.5 text-[10px] text-slate-500 text-center">
-              Listening for {activeTab === "ALL" ? "community" : activeTab} chatter...
-            </div>
+        <div className="rounded-lg bg-slate-950/75 border border-slate-800/90 p-2.5">
+          <div className="flex items-center gap-1.5 text-[10px] tracking-widest text-slate-400 mb-1.5">
+            <Cpu className="w-3 h-3 text-[#4ADE80]" /> OPS MEMORY
+          </div>
+          {flags.length === 0 ? (
+            <div className="text-[10px] text-slate-500">NO ACTIVE FLAGS — LAUNCH STABLE</div>
           ) : (
-            filteredPosts.map((post) => {
-              const badgeStyle = PLATFORM_BADGE[post.platform] || PLATFORM_BADGE.Steem;
-              const accentBorder = SENTIMENT_ACCENT[post.sentiment] || SENTIMENT_ACCENT.neutral;
-              return (
-                <div
-                  key={post._id}
-                  className={
-                    "animate-feed-slide rounded-lg bg-slate-900/80 border border-slate-800/90 border-l-2 p-2 text-[11px] leading-snug " +
-                    accentBorder
-                  }
+            <div className="flex flex-wrap gap-1">
+              {flags.map((f) => (
+                <span
+                  key={f}
+                  className="rounded border border-[#4ADE80]/30 bg-[#4ADE80]/10 px-1.5 py-0.5 text-[9px] text-[#4ADE80] truncate max-w-full"
                 >
-                  <div className="flex items-center justify-between gap-1.5 text-[10px] mb-1">
-                    <span className="font-semibold text-cyan-300 truncate">{post.handle}</span>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <span className="text-[9px] text-slate-500 tabular-nums">
-                        {formatRelativeAge(post.receivedAt, nowMs)}
-                      </span>
-                      <span
-                        className={
-                          "rounded border px-1 py-0.2 text-[9px] font-bold tracking-wider uppercase " +
-                          badgeStyle
-                        }
-                      >
-                        {post.platform}
-                      </span>
-                    </div>
-                  </div>
-                  <p className="text-slate-200">{post.text}</p>
-                </div>
-              );
-            })
+                  {f}
+                </span>
+              ))}
+            </div>
           )}
         </div>
       </div>

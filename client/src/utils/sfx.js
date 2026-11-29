@@ -311,6 +311,65 @@ export function playMiss() {
   });
 }
 
+/**
+ * Crisp high-tech chirp when a 3.8s Flash QTE pops
+ */
+export function playQteAlert() {
+  if (!sfxEnabled) return;
+  const ctx = getContext();
+  if (!ctx || ctx.state === "suspended") return;
+
+  const now = ctx.currentTime;
+  [1046.5, 1567.98].forEach((freq, idx) => {
+    const t = now + idx * 0.045;
+    const osc = ctx.createOscillator();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(freq, t);
+
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.11, t + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.095);
+
+    osc.connect(g);
+    g.connect(ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.1);
+  });
+}
+
+/**
+ * Sleek rising synth sweep during the 1.2s time-skip fast-forward
+ */
+export function playFastForward() {
+  if (!sfxEnabled) return;
+  const ctx = getContext();
+  if (!ctx || ctx.state === "suspended") return;
+
+  const now = ctx.currentTime;
+  const osc = ctx.createOscillator();
+  osc.type = "sawtooth";
+  osc.frequency.setValueAtTime(160, now);
+  osc.frequency.exponentialRampToValueAtTime(640, now + 0.9);
+
+  const lp = ctx.createBiquadFilter();
+  lp.type = "lowpass";
+  lp.frequency.setValueAtTime(420, now);
+  lp.frequency.exponentialRampToValueAtTime(2600, now + 0.85);
+  lp.Q.setValueAtTime(3.2, now);
+
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.001, now);
+  g.gain.linearRampToValueAtTime(0.09, now + 0.18);
+  g.gain.exponentialRampToValueAtTime(0.001, now + 1.05);
+
+  osc.connect(lp);
+  lp.connect(g);
+  g.connect(ctx.destination);
+  osc.start(now);
+  osc.stop(now + 1.08);
+}
+
 // --- Heavy 126 BPM Cyberpunk / Industrial Synthwave Sequencer ---
 
 function ensureMusicChain(ctx) {

@@ -94,7 +94,7 @@ export default function OpsGlobe({
   activeCrisis = null,
   onCrisisPinClick,
   rotationRef,
-  withSidebarOffset = false,
+  inCrtViewport = true,
 }) {
   const containerRef = useRef(null);
   const webglCanvasRef = useRef(null);
@@ -136,10 +136,10 @@ export default function OpsGlobe({
     if (!webglCanvas || !overlayCanvas || !container) return;
 
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    let size = container.offsetWidth || 520;
+    let size = container.offsetWidth || 320;
 
     const syncCanvasSizes = () => {
-      size = container.offsetWidth || 520;
+      size = container.offsetWidth || 320;
       overlayCanvas.width = Math.round(size * dpr);
       overlayCanvas.height = Math.round(size * dpr);
     };
@@ -152,12 +152,12 @@ export default function OpsGlobe({
       phi: phiRef.current,
       theta: thetaRef.current,
       dark: 1,
-      diffuse: 1.2,
+      diffuse: 1.25,
       mapSamples: 14000,
-      mapBrightness: 5.5,
-      baseColor: [0.04, 0.12, 0.2],
+      mapBrightness: 6.2,
+      baseColor: [0.05, 0.16, 0.22],
       markerColor: [1, 0.16, 0.52],
-      glowColor: [0.0, 0.56, 0.72],
+      glowColor: [0.02, 0.58, 0.68],
       markers: [],
     });
 
@@ -165,12 +165,18 @@ export default function OpsGlobe({
       syncCanvasSizes();
       globe.update({ width: size, height: size });
     };
+    const ro = new ResizeObserver(onResize);
+    ro.observe(container);
     window.addEventListener("resize", onResize);
 
     const ctx2d = overlayCanvas.getContext("2d");
     let rafId = 0;
 
     const renderFrame = (nowMs) => {
+      if (container.offsetWidth > 0 && container.offsetWidth !== size) {
+        syncCanvasSizes();
+        globe.update({ width: size, height: size });
+      }
       // Rotation update: drag velocity, smooth crisis focus, or gentle idle auto-spin
       if (!draggingRef.current) {
         const idleMs = nowMs - lastInteractAtRef.current;
@@ -207,7 +213,7 @@ export default function OpsGlobe({
         rotationRef.current.theta = theta;
       }
 
-      globe.update({ phi, theta, width: size, height: size });
+      globe.update({ phi, theta });
 
       // Synchronized 2D pixelated outcome overlay
       if (ctx2d) {
@@ -282,6 +288,7 @@ export default function OpsGlobe({
 
     return () => {
       cancelAnimationFrame(rafId);
+      ro.disconnect();
       window.removeEventListener("resize", onResize);
       globe.destroy();
     };
@@ -322,18 +329,21 @@ export default function OpsGlobe({
 
   return (
     <div
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerEnd}
+      onPointerLeave={handlePointerEnd}
       className={
-        "relative z-10 flex items-center justify-center w-full h-full select-none transition-[padding] duration-500 " +
-        (withSidebarOffset ? "pl-80 pr-5 pb-16 pt-8" : "")
+        "relative z-10 flex items-center justify-center w-full h-full select-none cursor-grab active:cursor-grabbing touch-none " +
+        (inCrtViewport ? "bg-[#040a0c]" : "")
       }
     >
       <div
         ref={containerRef}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerEnd}
-        onPointerLeave={handlePointerEnd}
-        className="w-[min(64vh,540px)] aspect-square relative cursor-grab active:cursor-grabbing touch-none"
+        className={
+          "aspect-square relative " +
+          (inCrtViewport ? "h-[96%] max-w-full" : "w-[min(64vh,540px)]")
+        }
       >
         <canvas ref={webglCanvasRef} className="w-full h-full opacity-95 block" />
         <canvas
